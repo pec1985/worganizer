@@ -1,0 +1,11 @@
+{
+  "functions": {
+    "source": ".",
+    "ignore": ["node_modules", ".git", ".secret.local", ".env.example", "firebase-debug.log"],
+    "predeploy": ["npm --prefix \"$RESOURCE_DIR\" run build"]
+  },
+  "emulators": {
+    "auth": { "port": 9099 },
+    "functions": { "port": 5001 }
+  }
+}

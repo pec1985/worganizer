@@ -1,0 +1,28 @@
+{
+  "name": "server",
+  "module": "src/index.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "bun --env-file=.env --env-file=../.env src/index.ts",
+    "start:local": "bun src/index.ts --local",
+    "migrate": "bun src/migrate.ts",
+    "test": "bun test src",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/pg": "^8.23.1"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "fastify": "^5.12.10",
+    "fastify-type-provider-zod": "^7.0.0",
+    "firebase-admin": "^14.7.0",
+    "kysely": "^0.29.10",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  }
+}

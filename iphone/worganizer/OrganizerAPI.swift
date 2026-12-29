@@ -1,0 +1,155 @@
+#if os(iOS)
+import Foundation
+import FirebaseAuth
+
+struct FamilyMember: Codable, Identifiable {
+    let uid: String
+    let email: String
+    var id: String { uid }
+}
+
+struct SyncItem: Codable, Equatable, Identifiable {
+    let id: UUID
+    let title: String
+    let completed: Bool
+    let position: Int
+    let day: Weekday?
+    let createdBy: String?
+    let assignedTo: String?
+    let remindAt: Date?
+
+    init(_ item: Todo, owner: String) {
+        id = item.syncID
+        title = item.title
+        completed = item.completed
+        position = item.position
+        day = item.day
+        createdBy = item.day == nil ? nil : (item.createdBy ?? owner)
+        assignedTo = item.assignedTo
+        remindAt = item.remindAt
+    }
+
+    func apply(to item: Todo) {
+        if item.title != title { item.title = title }
+        if item.completed != completed { item.completed = completed }
+        if item.position != position { item.position = position }
+        if item.day != day { item.day = day }
+        if item.createdBy != createdBy { item.createdBy = createdBy }
+        if item.assignedTo != assignedTo { item.assignedTo = assignedTo }
+        if item.remindAt != remindAt { item.remindAt = remindAt }
+    }
+}
+
+struct WeekPayload: Codable, Equatable {
+    var revision: Int
+    var items: [SyncItem]
+}
+
+struct ListPayload: Codable, Equatable, Identifiable {
+    let id: UUID
+    let ownerUid: String
+    var revision: Int
+    var name: String
+    var access: ListAccess
+    var memberUids: [String]
+    var items: [SyncItem]
+}
+
+struct Snapshot: Codable {
+    let uid: String
+    let users: [FamilyMember]
+    var week: WeekPayload
+    var lists: [ListPayload]
+}
+
+enum APIError: LocalizedError {
+    case missingURL, forbidden, unauthorized, conflict, unavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .missingURL: "Set WORGANIZER_API_URL to the server’s HTTPS address."
+        case .forbidden: "This Google account hasn’t been invited to the family."
+        case .unauthorized: "Please sign in again."
+        case .conflict: "Another device changed this item. Your edits are saved on this phone."
+        case .unavailable: "Couldn’t sync with the organizer. Try again."
+        }
+    }
+}
+
+struct OrganizerAPI {
+    let token: () async throws -> String
+    let baseURL: URL
+
+    init(user: FirebaseAuth.User) throws {
+        let address = Bundle.main.object(forInfoDictionaryKey: "WorganizerAPIURL") as? String
+        if AppAuthentication.isLocal {
+            baseURL = URL(string: "http://127.0.0.1:3101")!
+        } else if let address, let url = URL(string: address), url.scheme == "https", url.host != nil {
+            baseURL = url
+        } else {
+            #if targetEnvironment(simulator)
+            baseURL = URL(string: "http://127.0.0.1:3100")!
+            #else
+            throw APIError.missingURL
+            #endif
+        }
+        token = { try await user.getIDToken() }
+    }
+
+    private func request(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/" + path))
+        request.httpMethod = method
+        request.setValue("Bearer " + (try await token()), forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200...299: return data
+        case 401: throw APIError.unauthorized
+        case 403: throw APIError.forbidden
+        case 409: throw APIError.conflict
+        default: throw APIError.unavailable
+        }
+    }
+
+    func snapshot() async throws -> Snapshot {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let value = try decoder.singleValueContainer().decode(String.self)
+            return try Date(value, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true))
+        }
+        return try decoder.decode(Snapshot.self, from: await request("sync"))
+    }
+
+    func save(_ week: WeekPayload) async throws -> Int {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try await request("week", method: "PUT", body: encoder.encode(week))
+        return try JSONDecoder().decode(Revision.self, from: data).revision
+    }
+
+    func save(_ list: ListPayload) async throws -> Int {
+        struct Edit: Encodable {
+            let name: String
+            let access: ListAccess
+            let memberUids: [String]
+            let revision: Int
+            let items: [SyncItem]
+        }
+        let edit = Edit(name: list.name, access: list.access, memberUids: list.memberUids,
+                        revision: list.revision, items: list.items)
+        let data = try await request("lists/" + list.id.uuidString, method: "PUT", body: JSONEncoder().encode(edit))
+        return try JSONDecoder().decode(Revision.self, from: data).revision
+    }
+
+    func registerDevice(_ id: String, enabled: Bool) async throws {
+        _ = try await request("devices/" + id, method: enabled ? "PUT" : "DELETE")
+    }
+
+    private struct Revision: Decodable {
+        let revision: Int
+    }
+}
+#endif

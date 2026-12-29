@@ -1,0 +1,6 @@
+.DS_Store
+.env
+*-firebase-adminsdk-*.json
+/iphone/GoogleService-Info.plist
+xcuserdata/
+*.xcuserstate

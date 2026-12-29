@@ -1,0 +1,56 @@
+import Fastify from "fastify";
+import { validatorCompiler, type FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { sql } from "kysely";
+import type { User } from "./auth";
+import type { Db } from "./db";
+import { readLists, listRoutes } from "./lists";
+import { readWeek, weekRoutes } from "./week";
+import { deviceRoutes } from "./devices";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    user: User;
+  }
+}
+
+export type Routes = FastifyPluginAsyncZod<{ db: Db }>;
+type Authenticate = (authorization?: string) => Promise<User>;
+
+export async function ensureUser(db: Db, user: User) {
+  await db.insertInto("users").values(user)
+    .onConflict(c => c.column("uid").doUpdateSet({ email: user.email }).where("users.email", "!=", user.email))
+    .execute();
+}
+
+export function api(db: Db, authenticate: Authenticate) {
+  const app = Fastify({ bodyLimit: 2 * 1024 * 1024 });
+  app.setValidatorCompiler(validatorCompiler);
+  app.get("/health", async () => {
+    await sql`SELECT 1`.execute(db);
+    return { ok: true };
+  });
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof Error && "statusCode" in error && typeof error.statusCode === "number" && error.statusCode < 500) {
+      return reply.code(error.statusCode).send({ error: error.message });
+    }
+    console.error("Request failed", request.method, error instanceof Error ? error.name : "Unknown error");
+    return reply.code(500).send({ error: "Internal server error" });
+  });
+
+  app.register(async family => {
+    family.addHook("onRequest", async (request, reply) => {
+      request.user = await authenticate(request.headers.authorization);
+      reply.header("Cache-Control", "private, no-store");
+    });
+    family.addHook("preHandler", async request => ensureUser(db, request.user));
+    family.get("/sync", async ({ user }) => db.transaction().execute(async tx => {
+      await sql`SELECT advance_week(now())`.execute(tx);
+      const users = await tx.selectFrom("users").select(["uid", "email"]).orderBy("email").execute();
+      return { uid: user.uid, users, week: await readWeek(tx), lists: await readLists(tx, user.uid) };
+    }));
+    family.register(weekRoutes, { db });
+    family.register(listRoutes, { db });
+    family.register(deviceRoutes, { db });
+  }, { prefix: "/v1" });
+  return app;
+}
