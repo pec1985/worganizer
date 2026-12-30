@@ -81,6 +81,13 @@ enum APIError: LocalizedError {
 struct OrganizerAPI {
     let token: (Bool) async throws -> String
     let baseURL: URL
+    private let session: URLSession
+
+    init(baseURL: URL, session: URLSession = .shared, token: @escaping (Bool) async throws -> String) {
+        self.baseURL = baseURL
+        self.session = session
+        self.token = token
+    }
 
     init(user: FirebaseAuth.User) throws {
         let address = Bundle.main.object(forInfoDictionaryKey: "WorganizerAPIURL") as? String
@@ -98,18 +105,20 @@ struct OrganizerAPI {
             throw APIError.missingURL
             #endif
         }
+        session = .shared
         token = { try await user.getIDToken(forcingRefresh: $0) }
     }
 
-    private func request(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+    private func request(_ path: String, method: String = "GET", body: Data? = nil,
+                         forceTokenRefresh: Bool = false) async throws -> Data {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/" + path))
         request.httpMethod = method
-        request.setValue("Bearer " + (try await token(false)), forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer " + (try await token(forceTokenRefresh)), forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
         case 200...299: return data
         case 401: throw APIError.unauthorized
@@ -119,13 +128,13 @@ struct OrganizerAPI {
         }
     }
 
-    func snapshot() async throws -> Snapshot {
+    func snapshot(forceTokenRefresh: Bool = false) async throws -> Snapshot {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer().decode(String.self)
             return try Date(value, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true))
         }
-        return try decoder.decode(Snapshot.self, from: await request("sync"))
+        return try decoder.decode(Snapshot.self, from: await request("sync", forceTokenRefresh: forceTokenRefresh))
     }
 
     func changes(reconnecting: Bool) async throws -> URLSessionWebSocketTask {
@@ -134,7 +143,7 @@ struct OrganizerAPI {
         guard let url = components?.url else { throw APIError.missingURL }
         var request = URLRequest(url: url)
         request.setValue("Bearer " + (try await token(reconnecting)), forHTTPHeaderField: "Authorization")
-        return URLSession.shared.webSocketTask(with: request)
+        return session.webSocketTask(with: request)
     }
 
     enum Change: Decodable {
