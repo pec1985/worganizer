@@ -27,12 +27,14 @@
   ],
   "files": [
     { "kind": "folder", "path": "worganizer", "target-membership": [ "worganizer" ] },
+    { "kind": "folder", "path": "worganizerTests", "target-membership": [ "worganizerTests" ] },
     { "path": "GoogleService-Info.plist", "target-membership": [ "worganizer/resources" ] },
     {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/worganizer.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/worganizerTests.xctest", "id": "000000000000000000000121", "type": "wrapper.cfbundle", "index": false },
       ],
     },
   ],
@@ -109,6 +111,30 @@
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1,2,7",
+      },
+    }, {
+      "name": "worganizerTests",
+      "id": "000000000000000100000001",
+      "product": "Products/worganizerTests.xctest",
+      "product-type": "bundle.unit-test",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "dependencies": [
+        { "target": "worganizer" },
+      ],
+      "build-settings": {
+        "BUNDLE_LOADER": "$(TEST_HOST)",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.pec1985.worganizerTests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SDKROOT": "auto",
+        "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator",
+        "SWIFT_VERSION": "5.0",
+        "TARGETED_DEVICE_FAMILY": "1,2",
+        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/worganizer.app/worganizer",
       },
     },
   ],

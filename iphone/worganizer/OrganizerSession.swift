@@ -18,6 +18,7 @@ final class OrganizerSession {
     private var justConnected = false
     private var saveRequested = false
     private var refreshRequested = false
+    private var forceTokenRefresh = false
     private var pendingColor: AssignmentColor?
     private(set) var signedOut = false
     private(set) var users: [FamilyMember] = []
@@ -33,13 +34,17 @@ final class OrganizerSession {
 
     var nextRollover: Date? { baseline?.week.nextRollover }
 
-    init(user: FirebaseAuth.User) throws {
-        uid = user.uid
-        email = user.email ?? ""
-        api = try OrganizerAPI(user: user)
+    convenience init(user: FirebaseAuth.User) throws {
         // A separate store keeps private lists isolated when family members share a phone.
-        let name = Data(uid.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
+        let name = Data(user.uid.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
         let config = ModelConfiguration(url: URL.applicationSupportDirectory.appendingPathComponent(name + ".store"))
+        try self.init(uid: user.uid, email: user.email ?? "", api: OrganizerAPI(user: user), config: config)
+    }
+
+    init(uid: String, email: String, api: OrganizerAPI, config: ModelConfiguration) throws {
+        self.uid = uid
+        self.email = email
+        self.api = api
         container = try ModelContainer(for: Todo.self, TodoList.self, SyncRecord.self, configurations: config)
         record = try context.fetch(FetchDescriptor<SyncRecord>()).first
         if let record {
@@ -252,7 +257,15 @@ final class OrganizerSession {
     }
 
     private func pull() async throws {
-        var remote = try await api.snapshot()
+        var remote: Snapshot
+        do {
+            remote = try await api.snapshot(forceTokenRefresh: forceTokenRefresh)
+            forceTokenRefresh = false
+        } catch APIError.unauthorized {
+            // A rejected snapshot prevents socket setup, so the next pull must renew the token itself.
+            forceTokenRefresh = true
+            throw APIError.unauthorized
+        }
         guard remote.uid == uid else { throw APIError.unauthorized }
         remote.week.items.sort(by: SyncItem.byID)
         for index in remote.lists.indices {
