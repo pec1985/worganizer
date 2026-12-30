@@ -8,6 +8,9 @@ struct ChecklistSection: View {
     var list: TodoList?
 
     @Environment(\.modelContext) private var context
+    #if os(iOS)
+    @Environment(OrganizerSession.self) private var session: OrganizerSession?
+    #endif
     @State private var draft = Todo(title: "")
     @State private var draftIndex = 0
     @State private var focus: RowFocus?
@@ -20,6 +23,15 @@ struct ChecklistSection: View {
         return ordered
     }
 
+    private func assignmentTint(for item: Todo) -> Color? {
+        #if os(iOS)
+        if day != nil, let uid = item.assignedTo {
+            return session?.assignmentColor(for: uid).color
+        }
+        #endif
+        return nil
+    }
+
     var body: some View {
         let rows = self.rows
         VStack(alignment: .leading, spacing: 2) {
@@ -27,12 +39,13 @@ struct ChecklistSection: View {
                 .font(.headline)
                 .padding(.bottom, 4)
             ForEach(rows, id: \.rowID) { item in
+                let tint = assignmentTint(for: item)
                 HStack(alignment: .top, spacing: 8) {
                     Button {
                         item.completed.toggle()
                     } label: {
                         Image(systemName: item.completed ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(item.completed ? Color.accentColor : Color.secondary)
+                            .foregroundStyle(tint ?? (item.completed ? Color.accentColor : Color.secondary))
                             .frame(width: 30, height: 36)
                     }
                     .buttonStyle(.plain)
@@ -68,6 +81,7 @@ struct ChecklistSection: View {
                     }
                     #endif
                 }
+                .background((tint ?? .clear).opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
             }
             .reorderable(collectionID: day)
         }

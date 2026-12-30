@@ -1,6 +1,7 @@
 import Fastify from "fastify";
-import { validatorCompiler, type FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { validatorCompiler, type FastifyPluginAsyncZod, type ZodTypeProvider } from "fastify-type-provider-zod";
 import { sql } from "kysely";
+import { z } from "zod";
 import type { User } from "./auth";
 import type { Db } from "./db";
 import { readLists, listRoutes } from "./lists";
@@ -43,9 +44,18 @@ export function api(db: Db, authenticate: Authenticate) {
       reply.header("Cache-Control", "private, no-store");
     });
     family.addHook("preHandler", async request => ensureUser(db, request.user));
+    family.withTypeProvider<ZodTypeProvider>().put("/assignment-color", {
+      schema: { body: z.object({
+        color: z.enum(["default", "blue", "green", "orange", "pink", "purple", "red", "teal", "yellow"]),
+      }).strict() },
+    }, async ({ user, body }, reply) => {
+      await db.updateTable("users").set({ assignment_color: body.color }).where("uid", "=", user.uid).execute();
+      return reply.code(204).send();
+    });
     family.get("/sync", async ({ user }) => db.transaction().execute(async tx => {
       await sql`SELECT advance_week(now())`.execute(tx);
-      const users = await tx.selectFrom("users").select(["uid", "email"]).orderBy("email").execute();
+      const users = await tx.selectFrom("users")
+        .select(["uid", "email", "assignment_color as assignmentColor"]).orderBy("email").execute();
       return { uid: user.uid, users, week: await readWeek(tx), lists: await readLists(tx, user.uid) };
     }));
     family.register(weekRoutes, { db });

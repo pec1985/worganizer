@@ -48,6 +48,18 @@ function item(title: string, assignedTo: string | null = null) {
   return { id: crypto.randomUUID(), title, assignedTo, completed: false, position: 0 };
 }
 
+test("assignment colors are shared and only the signed-in member can change their own", async () => {
+  await call("alice", "assignment-color", { color: "purple" }, 204);
+  await call("bob", "assignment-color", { color: "green" }, 204);
+  await call("bob", "assignment-color", { color: "red", uid: "alice" }, 400);
+  await call("alice", "assignment-color", { color: "invalid" }, 400);
+  const { users } = await call("bob", "sync");
+  expect(users).toEqual([
+    { uid: "alice", email: "alice@example.com", assignmentColor: "purple" },
+    { uid: "bob", email: "bob@example.com", assignmentColor: "green" },
+  ]);
+});
+
 test("first sign-ins share one Shopping list with automatic family membership", async () => {
   const [alice, bob] = await Promise.all([sync("alice"), sync("bob")]);
   const shopping = alice.lists[0]!;

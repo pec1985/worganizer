@@ -12,7 +12,7 @@ type Item = {
 
 interface Database {
   schema_migrations: { name: string; applied_at: Generated<Date> };
-  users: { uid: string; email: string; created_at: Generated<Date> };
+  users: { uid: string; email: string; assignment_color: string | null; created_at: Generated<Date> };
   family_week: {
     singleton: boolean;
     revision: number;

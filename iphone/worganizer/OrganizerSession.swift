@@ -16,6 +16,7 @@ final class OrganizerSession {
     private var syncing = false
     private var saveRequested = false
     private var refreshRequested = false
+    private var pendingColor: AssignmentColor?
     private(set) var signedOut = false
     private(set) var users: [FamilyMember] = []
     private(set) var registeredDevice: String?
@@ -40,6 +41,18 @@ final class OrganizerSession {
     func connect() async throws {
         try await pull()
         try await upload()
+    }
+
+    func assignmentColor(for memberID: String) -> AssignmentColor {
+        if memberID == uid, let pendingColor { return pendingColor }
+        let name = users.first(where: { $0.uid == memberID })?.assignmentColor
+        return name.flatMap(AssignmentColor.init(rawValue:)) ?? .standard
+    }
+
+    func setAssignmentColor(_ color: AssignmentColor) {
+        guard color != assignmentColor(for: uid) else { return }
+        pendingColor = color
+        scheduleSave()
     }
 
     func scheduleSave() {
@@ -96,6 +109,10 @@ final class OrganizerSession {
 
     func signOut() async {
         pending?.cancel()
+        if pendingColor != nil {
+            await sync()
+            guard pendingColor == nil else { return }
+        }
         do {
             if let registeredDevice {
                 try await api.registerDevice(registeredDevice, enabled: false)
@@ -125,6 +142,12 @@ final class OrganizerSession {
 
     private func upload() async throws {
         guard var snapshot = baseline else { return }
+        if let color = pendingColor, let index = snapshot.users.firstIndex(where: { $0.uid == uid }) {
+            try await api.saveAssignmentColor(color.rawValue)
+            snapshot.users[index].assignmentColor = color.rawValue
+            try persist(snapshot)
+            if pendingColor == color { pendingColor = nil }
+        }
         let local = try localState()
         if local.week != snapshot.week.items {
             var week = WeekPayload(revision: snapshot.week.revision, items: local.week)

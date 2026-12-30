@@ -166,6 +166,27 @@ private struct ListView: View {
     }
 }
 
+#if os(iOS)
+enum AssignmentColor: String, CaseIterable {
+    case standard = "default"
+    case blue, green, orange, pink, purple, red, teal, yellow
+
+    var color: Color? {
+        switch self {
+        case .standard: nil
+        case .blue: .blue
+        case .green: .green
+        case .orange: .orange
+        case .pink: .pink
+        case .purple: .purple
+        case .red: .red
+        case .teal: .teal
+        case .yellow: .yellow
+        }
+    }
+}
+#endif
+
 private struct SettingsView: View {
     let lists: [TodoList]
     @State private var creatingList = false
@@ -179,6 +200,19 @@ private struct SettingsView: View {
             if let session {
                 Section("Account") {
                     Text(session.email)
+                    Picker("Week assignment color", selection: Binding(
+                        get: { session.assignmentColor(for: session.uid) },
+                        set: { session.setAssignmentColor($0) }
+                    )) {
+                        ForEach(AssignmentColor.allCases, id: \.self) { option in
+                            Label {
+                                Text(option.rawValue.capitalized)
+                            } icon: {
+                                Image(systemName: "circle.fill").foregroundStyle(option.color ?? .secondary)
+                            }
+                            .tag(option)
+                        }
+                    }
                     Button("Sign out", role: .destructive) {
                         Task { await session.signOut() }
                     }

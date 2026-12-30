@@ -5,6 +5,7 @@ import FirebaseAuth
 struct FamilyMember: Codable, Identifiable {
     let uid: String
     let email: String
+    var assignmentColor: String?
     var id: String { uid }
 }
 
@@ -57,7 +58,7 @@ struct ListPayload: Codable, Equatable, Identifiable {
 
 struct Snapshot: Codable {
     let uid: String
-    let users: [FamilyMember]
+    var users: [FamilyMember]
     var week: WeekPayload
     var lists: [ListPayload]
 }
@@ -142,6 +143,11 @@ struct OrganizerAPI {
                         revision: list.revision, items: list.items)
         let data = try await request("lists/" + list.id.uuidString, method: "PUT", body: JSONEncoder().encode(edit))
         return try JSONDecoder().decode(Revision.self, from: data).revision
+    }
+
+    func saveAssignmentColor(_ color: String) async throws {
+        let body = try JSONEncoder().encode(["color": color])
+        _ = try await request("assignment-color", method: "PUT", body: body)
     }
 
     func registerDevice(_ id: String, enabled: Bool) async throws {
