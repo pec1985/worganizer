@@ -24,9 +24,11 @@ struct LoginView: View {
                     }
             } else {
                 VStack(spacing: 20) {
-                    Image(systemName: "calendar.badge.checkmark")
-                        .font(.system(size: 64))
-                        .foregroundStyle(.tint)
+                    Image("WorganizerLogo")
+                        .resizable()
+                        .frame(width: 80, height: 80)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .accessibilityHidden(true)
                     Text("Worganizer")
                         .font(.largeTitle.bold())
                     if AppAuthentication.isLocal {
