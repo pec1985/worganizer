@@ -6,9 +6,10 @@ import { HttpError } from "./errors";
 import { days, schedule, week, type Schedule, type Week } from "./schema";
 
 export async function rollover(db: Db) {
-  await sql`SELECT advance_week(now()) WHERE
+  const result = await sql`SELECT advance_week(now()) WHERE
     EXISTS (SELECT 1 FROM family_week WHERE next_rollover <= now())
     OR EXISTS (SELECT 1 FROM week_items WHERE archived_at IS NULL AND archive_due <= now())`.execute(db);
+  return result.rows.length > 0;
 }
 
 export async function readWeek(db: Db) {
@@ -71,13 +72,15 @@ export async function writeWeek(db: Db, uid: string, input: Week, notify?: Notif
   return result;
 }
 
-export function writeSchedule(db: Db, input: Schedule) {
-  return updateWeek(db, input.revision, tx => saveSchedule(tx, input));
+export async function writeSchedule(db: Db, input: Schedule, notify?: NotifyChange) {
+  const result = await updateWeek(db, input.revision, tx => saveSchedule(tx, input));
+  notify?.();
+  return result;
 }
 
 export const weekRoutes: Routes = async (app, { db, notify }) => {
   app.put("/week", { schema: { body: week } }, async ({ body, user }) =>
     writeWeek(db, user.uid, body, notify));
   app.put("/week/schedule", { schema: { body: schedule } }, async ({ body }) =>
-    writeSchedule(db, body));
+    writeSchedule(db, body, notify));
 };

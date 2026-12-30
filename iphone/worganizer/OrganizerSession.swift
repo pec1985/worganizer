@@ -14,6 +14,8 @@ final class OrganizerSession {
     private var record: SyncRecord?
     private var pending: Task<Void, Never>?
     private var syncTask: Task<Void, Never>?
+    private var socket: URLSessionWebSocketTask?
+    private var justConnected = false
     private var saveRequested = false
     private var refreshRequested = false
     private var pendingColor: AssignmentColor?
@@ -48,6 +50,7 @@ final class OrganizerSession {
     func connect() async throws {
         try await pull()
         try await upload()
+        justConnected = true
     }
 
     func assignmentColor(for memberID: String) -> AssignmentColor {
@@ -72,16 +75,17 @@ final class OrganizerSession {
     }
 
     func sync(refresh: Bool = false) async {
-        guard !signedOut else { return }
+        await requestSync(refresh: refresh)?.value
+    }
+
+    private func requestSync(refresh: Bool) -> Task<Void, Never>? {
+        guard !signedOut else { return nil }
         refreshRequested = refreshRequested || refresh
         saveRequested = true
-        if let syncTask {
-            await syncTask.value
-            return
-        }
+        if let syncTask { return syncTask }
         let task = Task { await runSync() }
         syncTask = task
-        await task.value
+        return task
     }
 
     private func runSync() async {
@@ -103,21 +107,73 @@ final class OrganizerSession {
             error = nil
         } catch {
             self.error = error.localizedDescription
+            // A failed fetch must be retried even if no more changes arrive.
+            if case APIError.conflict = error { return }
+            socket?.cancel()
         }
     }
 
-    // Both the foreground timer and silent pushes check the same authenticated revisions.
-    func refreshIfChanged() async throws -> Bool {
-        guard !signedOut else { return false }
-        let remote = try await api.revisions()
-        await syncTask?.value
-        guard !signedOut, let baseline else { return false }
-        let revisions = Dictionary(uniqueKeysWithValues: baseline.lists.map { ($0.id, $0.revision) })
-        guard remote.week != baseline.week.revision || remote.lists.count != revisions.count ||
-                remote.lists.contains(where: { revisions[$0.id] != $0.revision }) else { return false }
-        await sync(refresh: true)
-        if error != nil { throw APIError.unavailable }
-        return true
+    func observeChanges() async {
+        var retryDelay = 1
+        var reconnecting = false
+        while !Task.isCancelled && !signedOut {
+            if !justConnected { await sync(refresh: true) }
+            justConnected = false
+            guard !Task.isCancelled, !signedOut else { return }
+            do {
+                guard error == nil else { throw APIError.unavailable }
+                let connection = try await api.changes(reconnecting: reconnecting)
+                try Task.checkCancellation()
+                guard !signedOut else { return }
+                socket = connection
+                defer {
+                    connection.cancel(with: .goingAway, reason: nil)
+                    if socket === connection { socket = nil }
+                }
+                connection.resume()
+                let heartbeat = Task { await keepAlive(connection) }
+                defer { heartbeat.cancel() }
+                while !Task.isCancelled && !signedOut {
+                    let message = try await withTaskCancellationHandler {
+                        try await connection.receive()
+                    } onCancel: {
+                        connection.cancel(with: .goingAway, reason: nil)
+                    }
+                    try Task.checkCancellation()
+                    guard case .string(let text) = message else { throw APIError.unavailable }
+                    let change = try JSONDecoder().decode(OrganizerAPI.Change.self, from: Data(text.utf8))
+                    switch change {
+                    case .ready(let versions):
+                        retryDelay = 1
+                        // The server subscribed before reading these versions.
+                        if let baseline, versions.matches(baseline) { continue }
+                    case .changed:
+                        break
+                    }
+                    // Keep receiving while REST runs. A burst needs only one pending refresh.
+                    _ = requestSync(refresh: true)
+                }
+            } catch {
+                guard !Task.isCancelled, !signedOut else { return }
+                reconnecting = true
+                try? await Task.sleep(for: .seconds(retryDelay))
+                retryDelay = min(retryDelay * 2, 30)
+            }
+        }
+    }
+
+    private func keepAlive(_ connection: URLSessionWebSocketTask) async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(25)) } catch { return }
+            let timeout = Task {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                connection.cancel()
+            }
+            connection.sendPing { error in
+                timeout.cancel()
+                if error != nil { connection.cancel() }
+            }
+        }
     }
 
     func setDevice(_ id: String?, reminders: Bool) async {
@@ -151,6 +207,7 @@ final class OrganizerSession {
             try AppAuthentication.auth.signOut()
             if !AppAuthentication.isLocal { GIDSignIn.sharedInstance.signOut() }
             signedOut = true
+            socket?.cancel(with: .goingAway, reason: nil)
         } catch {
             self.error = error.localizedDescription
         }

@@ -4,8 +4,8 @@ import { api, sync as readOrganizer } from "./api";
 import { connect } from "./db";
 import { migrate } from "./migrate";
 import { sendReminders } from "./reminders";
-import { changeNotifier } from "./changes";
-import type { FidMessage } from "firebase-admin/messaging";
+import { ChangeStream } from "./changes";
+import { once } from "node:events";
 import type { List, Week } from "./schema";
 import { HttpError } from "./errors";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -171,7 +171,9 @@ test("reminders target the assignee once and skip completed items", async () => 
   await call("bob", "devices/" + silentDevice, {}, 204);
   await call("bob", "devices/" + silentDevice, { reminders: false }, 204);
   const { week } = await sync("alice");
-  const reminder = { ...item("Collect parcel", "bob"), day: "Friday", remindAt: new Date().toISOString() };
+  // Registration and reminder eligibility use the database clock.
+  const { now } = (await sql<{ now: Date }>`SELECT now()`.execute(db)).rows[0]!;
+  const reminder = { ...item("Collect parcel", "bob"), day: "Friday", remindAt: now.toISOString() };
   const done = { ...reminder, id: crypto.randomUUID(), completed: true };
   await call("alice", "week", { revision: week.revision, items: [reminder, done] });
   const sent: string[] = [];
@@ -182,60 +184,66 @@ test("reminders target the assignee once and skip completed items", async () => 
   await db.deleteFrom("devices").execute();
 });
 
-test("committed edits send silent updates to visible devices, including devices without reminders", async () => {
-  const sent: FidMessage[] = [];
-  const notify = changeNotifier(db, async message => { sent.push(message); });
-  let delivery: Promise<void> | undefined;
-  const service = api(db, async () => ({ uid: "bob", email: "bob@example.com" }), owner => {
-    delivery = notify(owner);
-  });
+function openSocket(service: ReturnType<typeof api>, authorization?: string) {
+  const url = service.listeningOrigin.replace("http:", "ws:") + "/v1/changes";
+  return new WebSocket(url, { headers: authorization ? { authorization } : {} });
+}
+
+async function subscribe(service: ReturnType<typeof api>, authorization: string) {
+  const socket = openSocket(service, authorization);
+  const [message] = await once(socket, "message");
+  const ready = JSON.parse(String(message.data));
+  expect(ready.type).toBe("ready");
+  return { socket, ready };
+}
+
+test("WebSockets authorize family members and deliver committed changes by visibility", async () => {
+  await handler.listen({ host: "127.0.0.1", port: 0 });
+  await once(openSocket(handler), "error");
+  const alice = await subscribe(handler, "alice");
+  const bob = await subscribe(handler, "bob");
+  const second = await subscribe(handler, "bob");
   const id = crypto.randomUUID();
-  const family = ["a", "b", "c"].map(char => char.repeat(22));
-  await call("alice", "devices/" + family[0], {}, 204);
-  await call("bob", "devices/" + family[1], {}, 204);
-  await call("bob", "devices/" + family[2], { reminders: false }, 204);
   const edit = { name: "Errands", access: "Shared", items: [item("Milk")] };
-  const save = async (revision: number, items: List["items"], access = "Shared") => {
-    delivery = undefined;
-    const response = await service.inject({
-      method: "PUT", url: "/v1/lists/" + id, payload: { ...edit, revision, items, access },
-    });
-    await delivery;
-    return response.statusCode;
-  };
+  const clients = [alice, bob, second];
+  const received = clients.map(() => [] as string[]);
+  clients.forEach(({ socket }, index) => {
+    socket.addEventListener("message", event => received[index]!.push(JSON.parse(event.data).type));
+  });
   try {
-    for (const [revision, items] of [edit.items, [{ ...edit.items[0]!, completed: true }], []].entries()) {
-      expect(await save(revision, items)).toBe(revision ? 200 : 201);
-      expect(sent.map(message => message.fid).sort()).toEqual(family);
-      expect(sent[0]).toEqual({
-        fid: expect.any(String), data: { type: "organizer-changed" },
-        apns: {
-          headers: { "apns-push-type": "background", "apns-priority": "5", "apns-collapse-id": "organizer-changed" },
-          payload: { aps: { contentAvailable: true } },
-        },
-      });
-      sent.length = 0;
-    }
-    expect(await save(2, edit.items)).toBe(409);
-    expect(delivery).toBeUndefined();
-    expect(await save(3, [], "Private")).toBe(200);
-    expect(sent.map(message => message.fid).sort()).toEqual(family);
-    sent.length = 0;
-    expect(await save(4, edit.items, "Private")).toBe(200);
-    expect(sent.map(message => message.fid).sort()).toEqual(family.slice(1));
-    expect((await call("alice", "revisions")).lists).not.toContainEqual({ id, revision: 5 });
-    expect((await call("bob", "revisions")).lists).toContainEqual({ id, revision: 5 });
-    sent.length = 0;
-    const { week } = await sync("bob");
-    const response = await service.inject({
-      method: "PUT", url: "/v1/week", payload: { revision: week.revision, items: [] },
+    expect(alice.ready).toEqual({ type: "ready", ...await call("alice", "revisions"),
+      users: (await call("alice", "sync")).users });
+    const path = "lists/" + id;
+    await call("bob", path, { ...edit, revision: 0 }, 201);
+    // An edit between the initial REST snapshot and the upgrade must be visible in ready.
+    const late = await subscribe(handler, "alice");
+    expect(late.ready.lists).toContainEqual({ id, revision: 1 });
+    late.socket.close();
+    await call("bob", path, { ...edit, revision: 0 }, 409);
+    await call("bob", path, { ...edit, revision: 1, access: "Private" });
+    await call("bob", path, { ...edit, revision: 2, access: "Private" });
+    const { socket, ready } = await subscribe(handler, "alice");
+    expect(ready.lists).not.toContainEqual({ id, revision: 3 });
+    socket.close();
+    const deleted = await handler.inject({
+      method: "DELETE", url: "/v1/" + path, headers: { authorization: "bob", "if-match": '"3"' },
     });
-    expect(response.statusCode).toBe(200);
-    await delivery;
-    expect(sent.map(message => message.fid).sort()).toEqual(family);
+    expect(deleted.statusCode).toBe(204);
+    const { week } = await sync("bob");
+    await call("bob", "week", { revision: week.revision, items: [] });
+    await call("alice", "week/schedule", {
+      revision: week.revision + 1, timeZone: "Europe/Madrid", sundayAt: "18:00", mondayAt: "08:00",
+    });
+    await db.updateTable("family_week").set({ next_rollover: new Date(0) }).execute();
+    await sync("alice");
+    await call("bob", "assignment-color", { color: "green" }, 204);
+    const changed = "organizer-changed";
+    for (const [index, count] of [6, 8, 8].entries()) {
+      while (received[index]!.length < count) await once(clients[index]!.socket, "message");
+      expect(received[index]).toEqual(Array(count).fill(changed));
+    }
   } finally {
-    await service.close();
-    await db.deleteFrom("devices").execute();
+    for (const { socket } of clients) socket.close();
   }
 });
 
@@ -335,7 +343,8 @@ test("remote MCP discovers OAuth, authorizes a family account and rotates and re
     if (!uid) throw new HttpError(403, "Account rejected");
     return { uid, email: uid + "@example.test" };
   };
-  const service = api(db, verify);
+  const changes = new ChangeStream();
+  const service = api(db, verify, changes);
   const previous = process.env.FAMILY_EMAILS;
   process.env.FAMILY_EMAILS = "alpha@example.test,bravo@example.test";
   const client = new Client({ name: "test", version: "1" });
@@ -343,7 +352,9 @@ test("remote MCP discovers OAuth, authorizes a family account and rotates and re
     const origin = "https://organizer.example.test";
     const serverUrl = new URL(origin + "/mcp");
     const config = oauthConfig({ origin, FIREBASE_PROJECT_ID: "demo", WORGANIZER_FIREBASE_API_KEY: "test" })!;
-    registerMcp(service, db, verify, config);
+    registerMcp(service, db, verify, config, changes.notify);
+    await service.listen({ host: "127.0.0.1", port: 0 });
+    await once(openSocket(service, "Bearer outsider"), "error");
     const fetchFn = async (input: string | URL, init?: RequestInit) => {
       const request = new Request(String(input), init);
       const url = new URL(request.url);
@@ -420,7 +431,11 @@ test("remote MCP discovers OAuth, authorizes a family account and rotates and re
       fetch: fetchFn, requestInit: { headers: { authorization: "Bearer " + first.access_token } },
     }));
     expect((await client.listTools()).tools).toHaveLength(9);
+    const { socket } = await subscribe(service, "Bearer alpha");
+    const event = once(socket, "message");
     const result = await client.callTool({ name: "create_list", arguments: { name: "Private notes" } });
+    expect(JSON.parse((await event)[0].data)).toEqual({ type: "organizer-changed" });
+    socket.close();
     expect(result.isError).toBeUndefined();
     expect((await readOrganizer(db, "bravo")).lists.some(list => list.name === "Private notes")).toBe(false);
     expect((await readOrganizer(db, "alpha")).lists.some(list => list.name === "Private notes")).toBe(true);

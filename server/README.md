@@ -96,6 +96,8 @@ For Google sign-in, launch without `--local`. Create `iphone/worganizer/Local.pl
 |---|---|---|
 | GET | `/health` | Check database connectivity without signing in |
 | GET | `/v1/sync` | Get `uid`, `users`, the shared `week` and accessible `lists` |
+| GET | `/v1/changes` | Upgrade to a read-only WebSocket for live updates |
+| GET | `/v1/revisions` | Read visible revisions for older app builds |
 | PUT | `/v1/week` | Replace active items with `{revision, items}` |
 | PUT | `/v1/week/schedule` | Set `{revision, timeZone, sundayAt, mondayAt}` |
 | PUT | `/v1/lists/:id` | Save `{revision, name, access, items}`. Use revision 0 for a new list |
@@ -112,8 +114,14 @@ Every family account can see and edit all `Shared` lists, including those create
 
 The family Week defaults to `Europe/Madrid`, Sunday `18:00` and Monday `08:00`. Times use the selected IANA zone. Sunday appends unfinished day items to Backlog. Monday hides completed day items from that rollover and preserves them in Postgres. Existing Backlog items and rows created after the cutoff stay visible. The server checks deadlines every 15 seconds and on sync, including after downtime.
 
-Run `rtk bun run migrate` before deploying the server. Set `FCM_ENABLED=true` and configure Firebase Admin application credentials and the app’s APNs key in Firebase for live delivery. The app registers its installation ID after sign-in and removes it on sign-out.
+Run `rtk bun run migrate` before deploying the server. Set `FCM_ENABLED=true` and configure Firebase Admin application credentials and the app’s APNs key in Firebase for reminder alerts. The app registers its installation ID after sign-in and removes it on sign-out.
 
-Committed Week and shared list edits send a silent refresh to every registered device. Private list edits target the owner’s devices. The app checks visible revisions every two seconds in the foreground and fetches the organizer when they change. This also works in local simulator mode with FCM disabled.
+## Live updates
+
+The app fetches `/v1/sync` at sign-in, on returning to the foreground and after a dropped connection. It then opens `/v1/changes` with the same Firebase bearer token. The server registers the socket before sending a `ready` message with the week revision, visible list revisions and family members. The app compares these with its snapshot to catch edits made during connection setup.
+
+After a committed change the server sends `{"type":"organizer-changed"}`. The app fetches and merges the latest snapshot over REST. Private list changes reach only the owner’s devices. Making a shared list private also refreshes other devices so they remove it. The app closes the socket in the background and catches up on reopening. Live updates work locally with FCM disabled.
+
+Deploy the server before updating the phones. Use one API process because it keeps the active connections in memory. Configure the reverse proxy to forward WebSocket upgrades and the Authorization header on `/v1/changes` over TLS. Verify an authenticated connection receives `ready` and then `organizer-changed` after an edit on the second device. Older builds can still check `/v1/revisions` in the foreground.
 
 Reminders go to devices with reminders enabled for the assignee or, when unassigned, the creator. Completed, deleted and archived items are skipped. The worker tracks delivery by item, timestamp and device, with up to five attempts. Live push delivery is disabled by default.

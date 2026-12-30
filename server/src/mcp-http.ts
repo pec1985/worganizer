@@ -11,7 +11,7 @@ import type { NotifyChange } from "./changes";
 export async function handleMcp(db: Db, uid: string, request: FastifyRequest, resource: string, notify?: NotifyChange) {
   const server = createMcp({
     sync: async () => {
-      const data = await sync(db, uid);
+      const data = await sync(db, uid, notify);
       const { week } = data;
       return snapshot.parse({
         ...data,
@@ -22,10 +22,10 @@ export async function handleMcp(db: Db, uid: string, request: FastifyRequest, re
       });
     },
     writeWeek: input => writeWeek(db, uid, input, notify),
-    writeSchedule: input => writeSchedule(db, input),
+    writeSchedule: input => writeSchedule(db, input, notify),
     writeList: (id, input) => writeList(db, uid, id, input, notify),
     deleteList: (id, revision) => deleteList(db, uid, id, revision, notify),
-    setColor: color => setColor(db, uid, color),
+    setColor: color => setColor(db, uid, color, notify),
   });
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
   await server.connect(transport);
