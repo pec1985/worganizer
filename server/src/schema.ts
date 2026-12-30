@@ -4,9 +4,11 @@ export const uid = z.string().min(1).max(128);
 export const fid = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const id = z.uuid().transform(value => value.toLowerCase());
 export const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Backlog"] as const;
-const revision = z.int().min(0).max(2147483647);
+export const revision = z.int().min(0).max(2147483647);
+export const assignmentColor = z.enum(["default", "blue", "green", "orange", "pink", "purple", "red", "teal", "yellow"]);
+export const members = z.array(uid).max(100).transform(ids => [...new Set(ids)].sort());
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-const item = z.object({
+export const item = z.object({
   id,
   title: z.string().max(1000).refine(value => value.trim().length > 0),
   completed: z.boolean(),
@@ -38,7 +40,7 @@ export const list = z.object({
   revision,
   name: z.string().trim().min(1).max(100),
   access: z.enum(["Private", "Shared"]),
-  memberUids: z.array(uid).max(100).default([]).transform(ids => [...new Set(ids)].sort()),
+  memberUids: members.default([]),
   items: z.array(item.strict()).max(2000).refine(unique, "Duplicate item ID"),
 }).strict();
 
