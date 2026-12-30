@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 import type { Routes } from "./api";
+import type { NotifyChange } from "./changes";
 import { validateAssignees, type Db } from "./db";
 import { HttpError } from "./errors";
 import { days, schedule, week, type Schedule, type Week } from "./schema";
@@ -64,17 +65,19 @@ async function updateWeek(db: Db, revision: number, write: (tx: Db) => Promise<u
   });
 }
 
-export function writeWeek(db: Db, uid: string, input: Week) {
-  return updateWeek(db, input.revision, tx => saveItems(tx, uid, input.items));
+export async function writeWeek(db: Db, uid: string, input: Week, notify?: NotifyChange) {
+  const result = await updateWeek(db, input.revision, tx => saveItems(tx, uid, input.items));
+  notify?.();
+  return result;
 }
 
 export function writeSchedule(db: Db, input: Schedule) {
   return updateWeek(db, input.revision, tx => saveSchedule(tx, input));
 }
 
-export const weekRoutes: Routes = async (app, { db }) => {
+export const weekRoutes: Routes = async (app, { db, notify }) => {
   app.put("/week", { schema: { body: week } }, async ({ body, user }) =>
-    writeWeek(db, user.uid, body));
+    writeWeek(db, user.uid, body, notify));
   app.put("/week/schedule", { schema: { body: schedule } }, async ({ body }) =>
     writeSchedule(db, body));
 };

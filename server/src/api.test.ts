@@ -4,6 +4,8 @@ import { api, sync as readOrganizer } from "./api";
 import { connect } from "./db";
 import { migrate } from "./migrate";
 import { sendReminders } from "./reminders";
+import { changeNotifier } from "./changes";
+import type { FidMessage } from "firebase-admin/messaging";
 import type { List, Week } from "./schema";
 import { HttpError } from "./errors";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -165,6 +167,9 @@ test("reminders target the assignee once and skip completed items", async () => 
   const bobDevice = "b".repeat(22);
   await call("alice", "devices/" + aliceDevice, {}, 204);
   await call("bob", "devices/" + bobDevice, {}, 204);
+  const silentDevice = "c".repeat(22);
+  await call("bob", "devices/" + silentDevice, {}, 204);
+  await call("bob", "devices/" + silentDevice, { reminders: false }, 204);
   const { week } = await sync("alice");
   const reminder = { ...item("Collect parcel", "bob"), day: "Friday", remindAt: new Date().toISOString() };
   const done = { ...reminder, id: crypto.randomUUID(), completed: true };
@@ -174,6 +179,64 @@ test("reminders target the assignee once and skip completed items", async () => 
     await sendReminders(db, async message => sent.push(message.fid));
   }
   expect(sent).toEqual([bobDevice]);
+  await db.deleteFrom("devices").execute();
+});
+
+test("committed edits send silent updates to visible devices, including devices without reminders", async () => {
+  const sent: FidMessage[] = [];
+  const notify = changeNotifier(db, async message => { sent.push(message); });
+  let delivery: Promise<void> | undefined;
+  const service = api(db, async () => ({ uid: "bob", email: "bob@example.com" }), owner => {
+    delivery = notify(owner);
+  });
+  const id = crypto.randomUUID();
+  const family = ["a", "b", "c"].map(char => char.repeat(22));
+  await call("alice", "devices/" + family[0], {}, 204);
+  await call("bob", "devices/" + family[1], {}, 204);
+  await call("bob", "devices/" + family[2], { reminders: false }, 204);
+  const edit = { name: "Errands", access: "Shared", items: [item("Milk")] };
+  const save = async (revision: number, items: List["items"], access = "Shared") => {
+    delivery = undefined;
+    const response = await service.inject({
+      method: "PUT", url: "/v1/lists/" + id, payload: { ...edit, revision, items, access },
+    });
+    await delivery;
+    return response.statusCode;
+  };
+  try {
+    for (const [revision, items] of [edit.items, [{ ...edit.items[0]!, completed: true }], []].entries()) {
+      expect(await save(revision, items)).toBe(revision ? 200 : 201);
+      expect(sent.map(message => message.fid).sort()).toEqual(family);
+      expect(sent[0]).toEqual({
+        fid: expect.any(String), data: { type: "organizer-changed" },
+        apns: {
+          headers: { "apns-push-type": "background", "apns-priority": "5", "apns-collapse-id": "organizer-changed" },
+          payload: { aps: { contentAvailable: true } },
+        },
+      });
+      sent.length = 0;
+    }
+    expect(await save(2, edit.items)).toBe(409);
+    expect(delivery).toBeUndefined();
+    expect(await save(3, [], "Private")).toBe(200);
+    expect(sent.map(message => message.fid).sort()).toEqual(family);
+    sent.length = 0;
+    expect(await save(4, edit.items, "Private")).toBe(200);
+    expect(sent.map(message => message.fid).sort()).toEqual(family.slice(1));
+    expect((await call("alice", "revisions")).lists).not.toContainEqual({ id, revision: 5 });
+    expect((await call("bob", "revisions")).lists).toContainEqual({ id, revision: 5 });
+    sent.length = 0;
+    const { week } = await sync("bob");
+    const response = await service.inject({
+      method: "PUT", url: "/v1/week", payload: { revision: week.revision, items: [] },
+    });
+    expect(response.statusCode).toBe(200);
+    await delivery;
+    expect(sent.map(message => message.fid).sort()).toEqual(family);
+  } finally {
+    await service.close();
+    await db.deleteFrom("devices").execute();
+  }
 });
 
 test("schedule changes validate the time zone and use the same revision as the week", async () => {

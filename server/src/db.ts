@@ -61,7 +61,7 @@ interface Database {
   };
   list_members: { list_id: string; user_id: string };
   list_items: Item & { list_id: string };
-  devices: { fid: string; user_id: string; registered_at: Generated<Date> };
+  devices: { fid: string; user_id: string; registered_at: Generated<Date>; reminders_enabled: Generated<boolean> };
   reminder_deliveries: {
     item_id: string;
     fid: string;

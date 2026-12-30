@@ -8,6 +8,7 @@ import SwiftUI
 import UIKit
 
 struct LoginView: View {
+    @EnvironmentObject private var notifications: PushNotifications
     @State private var session: OrganizerSession?
     @State private var working = true
     @State private var error: String?
@@ -123,6 +124,7 @@ struct LoginView: View {
         do {
             let account = try OrganizerSession(user: user)
             try await account.connect()
+            notifications.session = account
             session = account
             error = nil
         } catch let failure {

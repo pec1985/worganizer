@@ -8,6 +8,7 @@ import { readLists, listRoutes } from "./lists";
 import { readWeek, weekRoutes } from "./week";
 import { deviceRoutes } from "./devices";
 import { assignmentColor } from "./schema";
+import type { NotifyChange } from "./changes";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -15,7 +16,7 @@ declare module "fastify" {
   }
 }
 
-export type Routes = FastifyPluginAsyncZod<{ db: Db }>;
+export type Routes = FastifyPluginAsyncZod<{ db: Db; notify?: NotifyChange }>;
 export type Authenticate = (authorization?: string) => Promise<User>;
 
 export async function ensureUser(db: Db, user: User) {
@@ -37,7 +38,7 @@ export async function setColor(db: Db, uid: string, color: z.infer<typeof assign
   await db.updateTable("users").set({ assignment_color: color }).where("uid", "=", uid).execute();
 }
 
-export function api(db: Db, authenticate: Authenticate) {
+export function api(db: Db, authenticate: Authenticate, notify?: NotifyChange) {
   const app = Fastify({ bodyLimit: 2 * 1024 * 1024 });
   app.setValidatorCompiler(validatorCompiler);
   app.get("/health", async () => {
@@ -57,6 +58,13 @@ export function api(db: Db, authenticate: Authenticate) {
       request.user = await authenticate(request.headers.authorization);
       reply.header("Cache-Control", "private, no-store");
     });
+    family.get("/revisions", async ({ user }) => {
+      const { revision } = await db.selectFrom("family_week").select("revision").executeTakeFirstOrThrow();
+      const lists = await db.selectFrom("lists").select(["id", "revision"])
+        .where(eb => eb.or([eb("access", "=", "Shared"), eb("owner_id", "=", user.uid)]))
+        .execute();
+      return { week: revision, lists };
+    });
     family.addHook("preHandler", async request => ensureUser(db, request.user));
     family.withTypeProvider<ZodTypeProvider>().put("/assignment-color", {
       schema: { body: z.object({
@@ -67,8 +75,8 @@ export function api(db: Db, authenticate: Authenticate) {
       return reply.code(204).send();
     });
     family.get("/sync", async ({ user }) => sync(db, user.uid));
-    family.register(weekRoutes, { db });
-    family.register(listRoutes, { db });
+    family.register(weekRoutes, { db, notify });
+    family.register(listRoutes, { db, notify });
     family.register(deviceRoutes, { db });
   }, { prefix: "/v1" });
   return app;
