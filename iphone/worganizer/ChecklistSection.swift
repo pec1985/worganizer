@@ -8,6 +8,9 @@ struct ChecklistSection: View {
     var list: TodoList?
 
     @Environment(\.modelContext) private var context
+    @Environment(\.checklistReordering) private var reordering
+    @Namespace private var sectionSpace
+    @State private var rowCenters: [ObjectIdentifier: CGFloat] = [:]
     #if os(iOS)
     @Environment(OrganizerSession.self) private var session: OrganizerSession?
     #endif
@@ -38,9 +41,9 @@ struct ChecklistSection: View {
             Text(title)
                 .font(.headline)
                 .padding(.bottom, 4)
-            ForEach(rows, id: \.rowID) { item in
+            let content = ForEach(rows, id: \.rowID) { item in
                 let tint = assignmentTint(for: item)
-                HStack(alignment: .top, spacing: 8) {
+                let row = HStack(alignment: .top, spacing: 8) {
                     Button {
                         item.completed.toggle()
                     } label: {
@@ -82,10 +85,37 @@ struct ChecklistSection: View {
                     #endif
                 }
                 .background((tint ?? .clear).opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                if reordering != nil && item !== draft {
+                    row
+                        .contentShape(Rectangle())
+                        .draggable(ChecklistDrag(id: item.syncID))
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.frame(in: .named(sectionSpace)).midY
+                        } action: { center in
+                            rowCenters[item.rowID] = center
+                        }
+                } else {
+                    row
+                }
             }
-            .reorderable(collectionID: day)
+            if #available(iOS 27, macOS 27, visionOS 27, *) {
+                content.reorderable(collectionID: day)
+            } else {
+                content
+            }
+        }
+        .coordinateSpace(name: sectionSpace)
+        .dropDestination(for: ChecklistDrag.self, isEnabled: reordering != nil) { dragged, session in
+            guard let reordering else { return }
+            let moved = dragged.compactMap { drag in reordering.items.first { $0.syncID == drag.id } }
+            let before = rows.first { item in
+                guard let center = rowCenters[item.rowID] else { return false }
+                return session.location.y < center && !moved.contains(item)
+            }
+            reordering.move(moved, to: day, before: before)
         }
         .onChange(of: items.map(\.rowID)) {
+            rowCenters = rowCenters.filter { id, _ in items.contains { $0.rowID == id } }
             // Keep the draft in the hierarchy until the query includes the inserted item.
             if items.contains(draft) {
                 draft = Todo(title: "")
