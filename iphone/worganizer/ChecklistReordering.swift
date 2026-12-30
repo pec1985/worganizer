@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension View {
-    func reorderItems(_ items: [Todo]) -> some View {
+    func reorderItems(_ items: [Todo], timeZone: TimeZone = .current) -> some View {
         reorderContainer(for: Todo.self, itemID: \.rowID, in: Weekday?.self) { change in
             let moved = change.sources.compactMap { id in items.first { $0.rowID == id } }
             guard !moved.isEmpty else { return }
@@ -15,8 +15,9 @@ extension View {
             case .end:
                 index = destination.endIndex
             }
-            for item in moved where item.day != day {
-                item.day = day
+            let now = Date.now
+            for item in moved {
+                item.move(to: day, in: timeZone, at: now)
             }
             destination.insert(contentsOf: moved, at: index)
             Todo.updatePositions(destination)

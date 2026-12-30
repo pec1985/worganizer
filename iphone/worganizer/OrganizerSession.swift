@@ -24,6 +24,10 @@ final class OrganizerSession {
 
     private var context: ModelContext { container.mainContext }
 
+    var weekTimeZone: TimeZone {
+        baseline?.week.timeZone.flatMap(TimeZone.init(identifier:)) ?? .current
+    }
+
     init(user: FirebaseAuth.User) throws {
         uid = user.uid
         email = user.email ?? ""
@@ -150,9 +154,10 @@ final class OrganizerSession {
         }
         let local = try localState()
         if local.week != snapshot.week.items {
-            var week = WeekPayload(revision: snapshot.week.revision, items: local.week)
-            week.revision = try await api.save(week)
-            snapshot.week = week
+            // The server returns the time zone on sync, but only accepts revision and items here.
+            let edit = WeekPayload(revision: snapshot.week.revision, items: local.week)
+            snapshot.week.revision = try await api.save(edit)
+            snapshot.week.items = local.week
             try persist(snapshot)
         }
         for var list in local.lists where !snapshot.lists.contains(list) {

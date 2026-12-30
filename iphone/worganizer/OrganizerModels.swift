@@ -10,6 +10,26 @@ enum Weekday: String, CaseIterable, Codable {
     case saturday = "Saturday"
     case sunday = "Sunday"
     case backlog = "Backlog"
+
+    func reminderDate(at time: Date, in zone: TimeZone, from now: Date = .now,
+                      nextOccurrence: Bool = false) -> Date? {
+        guard self != .backlog, let index = Self.allCases.firstIndex(of: self) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let weekday = (index + 1) % 7 + 1
+        let hour = calendar.component(.hour, from: time)
+        let minute = calendar.component(.minute, from: time)
+        var days = (weekday - calendar.component(.weekday, from: now) + 7) % 7
+        if nextOccurrence && days == 0 && (hour, minute) <= (calendar.component(.hour, from: now),
+                                                           calendar.component(.minute, from: now)) {
+            days = 7
+        }
+        guard let day = calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: now)),
+              let date = calendar.date(bySettingHour: hour, minute: minute, second: 0,
+                                       of: day, matchingPolicy: .strict),
+              calendar.isDate(date, inSameDayAs: day) else { return nil }
+        return date
+    }
 }
 
 enum ListAccess: String, CaseIterable, Codable {
@@ -55,6 +75,14 @@ final class Todo {
         self.title = title
         self.day = day
         self.list = list
+    }
+
+    func move(to destination: Weekday?, in zone: TimeZone, at now: Date = .now) {
+        guard day != destination else { return }
+        if let time = remindAt {
+            remindAt = destination?.reminderDate(at: time, in: zone, from: now, nextOccurrence: true)
+        }
+        day = destination
     }
 
     static func ordered(_ first: Todo, _ second: Todo) -> Bool {
