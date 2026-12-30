@@ -174,14 +174,17 @@ export function registerMcp(app: FastifyInstance, db: Db, authenticate: Authenti
       } else {
         const user = await authenticate("Bearer " + input.data.idToken);
         const code = secret();
-        const issued = await db.transaction().execute(async tx => {
-          await ensureUser(tx, user);
-          return tx.updateTable("mcp_grants").set({
+        const rosterChanged = await db.transaction().execute(async tx => {
+          const changed = await ensureUser(tx, user);
+          const issued = await tx.updateTable("mcp_grants").set({
             uid: user.uid, email: user.email, state: null, code_hash: hash(code), expires_at: expires(120),
           }).where("id", "=", pending.id).where("uid", "is", null).where("expires_at", ">", sql<Date>`now()`)
             .returning("id").executeTakeFirst();
+          // A concurrent approval or expiry must also roll back the user upsert.
+          if (!issued) throw new HttpError(400, "invalid_request");
+          return changed;
         });
-        if (!issued) return reply.code(400).send({ error: "invalid_request" });
+        if (rosterChanged) notify?.();
         redirect.searchParams.set("code", code);
       }
       return { redirect: redirect.href };
