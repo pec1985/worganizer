@@ -2,7 +2,7 @@
 import Foundation
 import FirebaseAuth
 
-struct FamilyMember: Codable, Identifiable {
+struct FamilyMember: Codable, Identifiable, Equatable {
     let uid: String
     let email: String
     var assignmentColor: String?
@@ -79,7 +79,7 @@ enum APIError: LocalizedError {
 }
 
 struct OrganizerAPI {
-    let token: () async throws -> String
+    let token: (Bool) async throws -> String
     let baseURL: URL
 
     init(user: FirebaseAuth.User) throws {
@@ -98,13 +98,13 @@ struct OrganizerAPI {
             throw APIError.missingURL
             #endif
         }
-        token = { try await user.getIDToken() }
+        token = { try await user.getIDToken(forcingRefresh: $0) }
     }
 
     private func request(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/" + path))
         request.httpMethod = method
-        request.setValue("Bearer " + (try await token()), forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer " + (try await token(false)), forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
@@ -128,17 +128,46 @@ struct OrganizerAPI {
         return try decoder.decode(Snapshot.self, from: await request("sync"))
     }
 
-    func revisions() async throws -> Revisions {
-        try JSONDecoder().decode(Revisions.self, from: await request("revisions"))
+    func changes(reconnecting: Bool) async throws -> URLSessionWebSocketTask {
+        var components = URLComponents(url: baseURL.appendingPathComponent("v1/changes"), resolvingAgainstBaseURL: false)
+        components?.scheme = baseURL.scheme == "https" ? "wss" : "ws"
+        guard let url = components?.url else { throw APIError.missingURL }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer " + (try await token(reconnecting)), forHTTPHeaderField: "Authorization")
+        return URLSession.shared.webSocketTask(with: request)
     }
 
-    struct Revisions: Decodable {
+    enum Change: Decodable {
+        case ready(Versions)
+        case changed
+
+        private enum Key: CodingKey { case type }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Key.self)
+            switch try container.decode(String.self, forKey: .type) {
+            case "ready": self = .ready(try Versions(from: decoder))
+            case "organizer-changed": self = .changed
+            default: throw APIError.unavailable
+            }
+        }
+    }
+
+    struct Versions: Decodable {
         let week: Int
         let lists: [ListRevision]
+        let users: [FamilyMember]
 
         struct ListRevision: Decodable {
             let id: UUID
             let revision: Int
+        }
+
+        func matches(_ snapshot: Snapshot) -> Bool {
+            guard week == snapshot.week.revision, users == snapshot.users,
+                  lists.count == snapshot.lists.count else { return false }
+            let revisions = Dictionary(uniqueKeysWithValues: snapshot.lists.map { ($0.id, $0.revision) })
+            return lists.allSatisfy { revisions[$0.id] == $0.revision }
         }
     }
 

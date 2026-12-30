@@ -9,7 +9,6 @@ final class PushNotifications: NSObject, UIApplicationDelegate, ObservableObject
     @Published private(set) var authorization: UNAuthorizationStatus?
     @Published private(set) var installationID: String?
     @Published private(set) var registrationFailed = false
-    weak var session: OrganizerSession?
 
     var remindersEnabled: Bool {
         authorization == .authorized || authorization == .provisional || authorization == .ephemeral
@@ -43,7 +42,6 @@ final class PushNotifications: NSObject, UIApplicationDelegate, ObservableObject
         let status = await center.notificationSettings().authorizationStatus
         guard authorization != status else { return }
         authorization = status
-        // Silent updates can register with APNs independently of alert permission.
         if installationID == nil { register() }
     }
 
@@ -89,23 +87,6 @@ final class PushNotifications: NSObject, UIApplicationDelegate, ObservableObject
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         registrationFailed = true
-    }
-
-    nonisolated func application(
-        _ application: UIApplication,
-        didReceiveRemoteNotification userInfo: [AnyHashable: Any]
-    ) async -> UIBackgroundFetchResult {
-        guard userInfo["type"] as? String == "organizer-changed" else { return .noData }
-        return await refreshOrganizer()
-    }
-
-    private func refreshOrganizer() async -> UIBackgroundFetchResult {
-        guard let session else { return .noData }
-        do {
-            return try await session.refreshIfChanged() ? .newData : .noData
-        } catch {
-            return .failed
-        }
     }
 }
 

@@ -44,16 +44,7 @@ struct ContentView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active, let session else { return }
             await notifications.refreshAuthorization()
-            await session.sync(refresh: true)
-            while !Task.isCancelled && !session.signedOut {
-                do {
-                    try await Task.sleep(for: .seconds(2))
-                    _ = try await session.refreshIfChanged()
-                } catch {
-                    // Retry after a transient connection failure while the app stays open.
-                    try? await Task.sleep(for: .seconds(5))
-                }
-            }
+            await session.observeChanges()
         }
         .task(id: notifications.installationID) {
             await session?.setDevice(notifications.installationID, reminders: notifications.remindersEnabled)
