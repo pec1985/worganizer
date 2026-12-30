@@ -42,13 +42,24 @@ struct ContentView: View {
             session?.scheduleSave()
         }
         .task(id: scenePhase) {
-            if scenePhase == .active {
-                await notifications.refreshAuthorization()
-                await session?.sync(refresh: true)
+            guard scenePhase == .active, let session else { return }
+            await notifications.refreshAuthorization()
+            await session.sync(refresh: true)
+            while !Task.isCancelled && !session.signedOut {
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                    _ = try await session.refreshIfChanged()
+                } catch {
+                    // Retry after a transient connection failure while the app stays open.
+                    try? await Task.sleep(for: .seconds(5))
+                }
             }
         }
         .task(id: notifications.installationID) {
-            await session?.setDevice(notifications.installationID)
+            await session?.setDevice(notifications.installationID, reminders: notifications.remindersEnabled)
+        }
+        .onChange(of: notifications.remindersEnabled) {
+            Task { await session?.setDevice(notifications.installationID, reminders: notifications.remindersEnabled) }
         }
         .task(id: localReminders) {
             if let session {
@@ -73,7 +84,7 @@ struct ContentView: View {
                     Button("Retry") {
                         Task {
                             await session.sync(refresh: true)
-                            await session.setDevice(notifications.installationID)
+                            await session.setDevice(notifications.installationID, reminders: notifications.remindersEnabled)
                         }
                     }
                 }
@@ -123,17 +134,17 @@ private struct WeekView: View {
 
 private struct ListsView: View {
     let lists: [TodoList]
-    @State private var selectedList: TodoList?
+    @State private var selectedListID: UUID?
 
     var body: some View {
-        if let list = selectedList ?? lists.first {
+        if let list = lists.first(where: { $0.syncID == selectedListID }) ?? lists.first {
             ListView(list: list)
                 .toolbar {
                     if lists.count > 1 {
                         Menu("Choose list", systemImage: "list.bullet") {
                             ForEach(lists) { option in
                                 Button {
-                                    selectedList = option
+                                    selectedListID = option.syncID
                                 } label: {
                                     Label(option.name, systemImage: option == list ? "checkmark" : option.access.icon)
                                 }

@@ -13,13 +13,14 @@ final class OrganizerSession {
     private var baseline: Snapshot?
     private var record: SyncRecord?
     private var pending: Task<Void, Never>?
-    private var syncing = false
+    private var syncTask: Task<Void, Never>?
     private var saveRequested = false
     private var refreshRequested = false
     private var pendingColor: AssignmentColor?
     private(set) var signedOut = false
     private(set) var users: [FamilyMember] = []
     private(set) var registeredDevice: String?
+    private var registeredReminders = false
     var error: String?
 
     private var context: ModelContext { container.mainContext }
@@ -72,9 +73,17 @@ final class OrganizerSession {
         guard !signedOut else { return }
         refreshRequested = refreshRequested || refresh
         saveRequested = true
-        guard !syncing else { return }
-        syncing = true
-        defer { syncing = false }
+        if let syncTask {
+            await syncTask.value
+            return
+        }
+        let task = Task { await runSync() }
+        syncTask = task
+        await task.value
+    }
+
+    private func runSync() async {
+        defer { syncTask = nil }
         do {
             repeat {
                 saveRequested = false
@@ -95,16 +104,31 @@ final class OrganizerSession {
         }
     }
 
-    func setDevice(_ id: String?) async {
-        guard !signedOut, id != registeredDevice else { return }
+    // Both the foreground timer and silent pushes check the same authenticated revisions.
+    func refreshIfChanged() async throws -> Bool {
+        guard !signedOut else { return false }
+        let remote = try await api.revisions()
+        await syncTask?.value
+        guard !signedOut, let baseline else { return false }
+        let revisions = Dictionary(uniqueKeysWithValues: baseline.lists.map { ($0.id, $0.revision) })
+        guard remote.week != baseline.week.revision || remote.lists.count != revisions.count ||
+                remote.lists.contains(where: { revisions[$0.id] != $0.revision }) else { return false }
+        await sync(refresh: true)
+        if error != nil { throw APIError.unavailable }
+        return true
+    }
+
+    func setDevice(_ id: String?, reminders: Bool) async {
+        guard !signedOut, id != registeredDevice || reminders != registeredReminders else { return }
         do {
-            if let previous = registeredDevice {
-                try await api.registerDevice(previous, enabled: false)
+            if let previous = registeredDevice, previous != id {
+                try await api.unregisterDevice(previous)
                 registeredDevice = nil
             }
             if let id {
-                try await api.registerDevice(id, enabled: true)
+                try await api.registerDevice(id, reminders: reminders)
                 registeredDevice = id
+                registeredReminders = reminders
             }
         } catch {
             self.error = error.localizedDescription
@@ -119,7 +143,7 @@ final class OrganizerSession {
         }
         do {
             if let registeredDevice {
-                try await api.registerDevice(registeredDevice, enabled: false)
+                try await api.unregisterDevice(registeredDevice)
             }
             try context.save()
             try AppAuthentication.auth.signOut()

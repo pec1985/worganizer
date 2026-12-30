@@ -3,6 +3,7 @@ import { api } from "./api";
 import { firebaseAuth } from "./auth";
 import { connect } from "./db";
 import { sendReminders } from "./reminders";
+import { changeNotifier } from "./changes";
 import { rollover } from "./week";
 import { configureLocalAuth, localDatabase } from "./local";
 import { oauthConfig, registerMcp } from "./mcp-oauth";
@@ -16,9 +17,10 @@ if (messaging && process.env.FIREBASE_AUTH_EMULATOR_HOST) {
   throw new Error("Disable live FCM when using the Auth emulator");
 }
 await rollover(db);
-const server = api(db, authenticate);
+const notify = messaging ? changeNotifier(db, message => messaging.send(message)) : undefined;
+const server = api(db, authenticate, notify);
 const oauth = oauthConfig(process.env);
-if (oauth) registerMcp(server, db, authenticate, oauth);
+if (oauth) registerMcp(server, db, authenticate, oauth, notify);
 const address = await server.listen({
   host: local ? "127.0.0.1" : process.env.HOST ?? "127.0.0.1",
   port: local ? 3101 : Number(process.env.PORT ?? 3100),

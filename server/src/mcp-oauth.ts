@@ -9,6 +9,7 @@ import type { Db } from "./db";
 import { HttpError } from "./errors";
 import { googleSignInPage, type FirebaseWebConfig } from "./google-sign-in";
 import { handleMcp } from "./mcp-http";
+import type { NotifyChange } from "./changes";
 
 const callbacks = new Map([
   ["https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT"],
@@ -86,7 +87,7 @@ async function authenticateClient(db: Db, request: FastifyRequest) {
 }
 
 export function registerMcp(app: FastifyInstance, db: Db, authenticate: Authenticate,
-  config: FirebaseWebConfig & { origin: string }) {
+  config: FirebaseWebConfig & { origin: string }, notify?: NotifyChange) {
   const { origin } = config;
   const resource = origin + "/mcp";
   const metadataPath = "/.well-known/oauth-protected-resource/mcp";
@@ -244,7 +245,7 @@ export function registerMcp(app: FastifyInstance, db: Db, authenticate: Authenti
       },
       async handler(request, reply) {
         if (request.method !== "POST") return reply.header("Allow", "POST").code(405).send();
-        return handleMcp(db, request.user.uid, request, resource);
+        return handleMcp(db, request.user.uid, request, resource, notify);
       },
     });
   });

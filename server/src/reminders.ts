@@ -13,6 +13,7 @@ export async function sendReminders(db: Db, send: Send) {
       .leftJoin("reminder_deliveries as r", join => join.onRef("r.item_id", "=", "w.id")
         .onRef("r.fid", "=", "d.fid").onRef("r.remind_at", "=", "w.remind_at"))
       .select(["w.id as item_id", "w.remind_at", "d.fid"])
+      .where("d.reminders_enabled", "=", true)
       .where("w.archived_at", "is", null).where("w.completed", "=", false)
       .where("w.remind_at", "<=", sql<Date>`now()`).whereRef("d.registered_at", "<=", "w.remind_at")
       .where("r.sent_at", "is", null)

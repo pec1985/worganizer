@@ -112,4 +112,8 @@ Every family account can see and edit all `Shared` lists, including those create
 
 The family Week defaults to `Europe/Madrid`, Sunday `18:00` and Monday `08:00`. Times use the selected IANA zone. Sunday appends unfinished day items to Backlog. Monday hides completed day items from that rollover and preserves them in Postgres. Existing Backlog items and rows created after the cutoff stay visible. The server checks deadlines every 15 seconds and on sync, including after downtime.
 
-To send live reminders, set `FCM_ENABLED=true` and configure Firebase Admin application credentials. The app must register its installation ID after sign-in and remove it on sign-out. Reminders go to registered devices of the assignee or, when unassigned, the creator. Completed, deleted and archived items are skipped. The worker tracks delivery by item, timestamp and device, with up to five attempts. Live push delivery is disabled by default.
+Run `rtk bun run migrate` before deploying the server. Set `FCM_ENABLED=true` and configure Firebase Admin application credentials and the app’s APNs key in Firebase for live delivery. The app registers its installation ID after sign-in and removes it on sign-out.
+
+Committed Week and shared list edits send a silent refresh to every registered device. Private list edits target the owner’s devices. The app checks visible revisions every two seconds in the foreground and fetches the organizer when they change. This also works in local simulator mode with FCM disabled.
+
+Reminders go to devices with reminders enabled for the assignee or, when unassigned, the creator. Completed, deleted and archived items are skipped. The worker tracks delivery by item, timestamp and device, with up to five attempts. Live push delivery is disabled by default.

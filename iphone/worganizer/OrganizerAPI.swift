@@ -127,6 +127,20 @@ struct OrganizerAPI {
         return try decoder.decode(Snapshot.self, from: await request("sync"))
     }
 
+    func revisions() async throws -> Revisions {
+        try JSONDecoder().decode(Revisions.self, from: await request("revisions"))
+    }
+
+    struct Revisions: Decodable {
+        let week: Int
+        let lists: [ListRevision]
+
+        struct ListRevision: Decodable {
+            let id: UUID
+            let revision: Int
+        }
+    }
+
     func save(_ week: WeekPayload) async throws -> Int {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -152,8 +166,13 @@ struct OrganizerAPI {
         _ = try await request("assignment-color", method: "PUT", body: body)
     }
 
-    func registerDevice(_ id: String, enabled: Bool) async throws {
-        _ = try await request("devices/" + id, method: enabled ? "PUT" : "DELETE")
+    func registerDevice(_ id: String, reminders: Bool) async throws {
+        let body = try JSONEncoder().encode(["reminders": reminders])
+        _ = try await request("devices/" + id, method: "PUT", body: body)
+    }
+
+    func unregisterDevice(_ id: String) async throws {
+        _ = try await request("devices/" + id, method: "DELETE")
     }
 
     private struct Revision: Decodable {

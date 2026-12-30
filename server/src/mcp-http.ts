@@ -6,8 +6,9 @@ import { deleteList, writeList } from "./lists";
 import { createMcp } from "./mcp";
 import { snapshot } from "./mcp-client";
 import { writeSchedule, writeWeek } from "./week";
+import type { NotifyChange } from "./changes";
 
-export async function handleMcp(db: Db, uid: string, request: FastifyRequest, resource: string) {
+export async function handleMcp(db: Db, uid: string, request: FastifyRequest, resource: string, notify?: NotifyChange) {
   const server = createMcp({
     sync: async () => {
       const data = await sync(db, uid);
@@ -20,10 +21,10 @@ export async function handleMcp(db: Db, uid: string, request: FastifyRequest, re
         },
       });
     },
-    writeWeek: input => writeWeek(db, uid, input),
+    writeWeek: input => writeWeek(db, uid, input, notify),
     writeSchedule: input => writeSchedule(db, input),
-    writeList: (id, input) => writeList(db, uid, id, input),
-    deleteList: (id, revision) => deleteList(db, uid, id, revision),
+    writeList: (id, input) => writeList(db, uid, id, input, notify),
+    deleteList: (id, revision) => deleteList(db, uid, id, revision, notify),
     setColor: color => setColor(db, uid, color),
   });
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });

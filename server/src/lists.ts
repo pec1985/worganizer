@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
 import type { Routes } from "./api";
+import type { NotifyChange } from "./changes";
 import { validateAssignees, type Db } from "./db";
 import { HttpError } from "./errors";
 import { id, list, type List } from "./schema";
@@ -62,34 +63,39 @@ async function saveList(db: Db, uid: string, listId: string, input: List) {
     if (!created) throw new HttpError(409, "List ID already in use");
   }
   await saveItems(db, listId, input.items);
-  return { id: listId, revision: settings.revision };
+  const shared = current?.access === "Shared" || input.access === "Shared";
+  return { revision: settings.revision, privateOwner: shared ? undefined : uid };
 }
 
-export function writeList(db: Db, uid: string, listId: string, input: List) {
-  return db.transaction().execute(tx => saveList(tx, uid, listId, input));
+export async function writeList(db: Db, uid: string, listId: string, input: List, notify?: NotifyChange) {
+  const { revision, privateOwner } = await db.transaction().execute(tx => saveList(tx, uid, listId, input));
+  notify?.(privateOwner);
+  return { id: listId, revision };
 }
 
-export async function deleteList(db: Db, uid: string, listId: string, revision: number) {
-  await db.transaction().execute(async tx => {
-    const current = await tx.selectFrom("lists").select(["revision", "is_shopping"])
+export async function deleteList(db: Db, uid: string, listId: string, revision: number, notify?: NotifyChange) {
+  const access = await db.transaction().execute(async tx => {
+    const current = await tx.selectFrom("lists").select(["revision", "is_shopping", "access"])
       .where("id", "=", listId).where("owner_id", "=", uid).forUpdate().executeTakeFirst();
     if (!current) throw new HttpError(404, "List not found");
     if (current.is_shopping) throw new HttpError(403, "The family Shopping list cannot be deleted");
     if (current.revision !== revision) throw new HttpError(409, "Refresh /v1/sync before retrying");
     await tx.deleteFrom("lists").where("id", "=", listId).execute();
+    return current.access;
   });
+  notify?.(access === "Private" ? uid : undefined);
 }
 
-export const listRoutes: Routes = async (app, { db }) => {
+export const listRoutes: Routes = async (app, { db, notify }) => {
   const params = z.object({ id });
   app.put("/lists/:id", { schema: { params, body: list } }, async ({ user, params, body }, reply) => {
-    const result = await writeList(db, user.uid, params.id, body);
+    const result = await writeList(db, user.uid, params.id, body, notify);
     return reply.code(body.revision === 0 ? 201 : 200).send(result);
   });
   app.delete("/lists/:id", { schema: { params } }, async ({ user, params, headers }, reply) => {
     const revision = headers["if-match"]?.match(/^"(\d+)"$/);
     if (!revision) throw new HttpError(428, "Send the list revision in If-Match");
-    await deleteList(db, user.uid, params.id, Number(revision[1]));
+    await deleteList(db, user.uid, params.id, Number(revision[1]), notify);
     return reply.code(204).send();
   });
 };
