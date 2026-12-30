@@ -11,6 +11,27 @@ type Item = {
 };
 
 interface Database {
+  mcp_clients: {
+    id: string;
+    redirect_uri: string;
+    auth_method: string;
+    secret_hash: string | null;
+    created_at: Generated<Date>;
+  };
+  mcp_grants: {
+    id: string;
+    client_id: string;
+    resource: string;
+    state: string | null;
+    challenge: string | null;
+    uid: string | null;
+    email: string | null;
+    code_hash: string | null;
+    access_hash: string | null;
+    refresh_hash: string | null;
+    access_expires_at: Date | null;
+    expires_at: Date;
+  };
   schema_migrations: { name: string; applied_at: Generated<Date> };
   users: { uid: string; email: string; assignment_color: string | null; created_at: Generated<Date> };
   family_week: {

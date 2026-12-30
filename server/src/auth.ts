@@ -4,6 +4,11 @@ import { HttpError } from "./errors";
 
 export type User = { uid: string; email: string };
 
+export function familyAllowed(email: string) {
+  const family = (process.env.FAMILY_EMAILS ?? "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
+  return family.includes(email) || Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST && !family.length);
+}
+
 function serviceAccount(projectId: string) {
   const json = process.env.FIREBASE_PRIVATE_KEY;
   if (!json) return undefined;
@@ -25,7 +30,6 @@ function serviceAccount(projectId: string) {
 export function firebaseAuth() {
   const projectId = process.env.FIREBASE_PROJECT_ID;
   const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
-  const family = new Set((process.env.FAMILY_EMAILS ?? "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean));
   if (!projectId) throw new Error("Set FIREBASE_PROJECT_ID");
   if (emulator && process.env.NODE_ENV === "production") throw new Error("Disable the Auth emulator in production");
   const credential = emulator ? undefined : serviceAccount(projectId);
@@ -37,7 +41,7 @@ export function firebaseAuth() {
     if (!token) throw new HttpError(401, "Invalid Firebase ID token");
     const email = token.email?.toLowerCase();
     if (!email || !token.email_verified || token.firebase.sign_in_provider !== "google.com" ||
-        (!family.has(email) && !(emulator && family.size === 0))) {
+        !familyAllowed(email)) {
       throw new HttpError(403, "A permitted Google family account is required");
     }
     return { uid: token.uid, email };

@@ -44,6 +44,7 @@ struct SyncItem: Codable, Equatable, Identifiable {
 struct WeekPayload: Codable, Equatable {
     var revision: Int
     var items: [SyncItem]
+    var timeZone: String?
 }
 
 struct ListPayload: Codable, Equatable, Identifiable {
