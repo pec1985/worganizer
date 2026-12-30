@@ -68,7 +68,7 @@ enum APIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .missingURL: "Set WORGANIZER_API_URL to the server’s HTTPS address."
+        case .missingURL: "Set the server’s HTTPS address in Local.plist or WORGANIZER_API_URL."
         case .forbidden: "This Google account hasn’t been invited to the family."
         case .unauthorized: "Please sign in again."
         case .conflict: "Another device changed this item. Your edits are saved on this phone."
@@ -83,9 +83,12 @@ struct OrganizerAPI {
 
     init(user: FirebaseAuth.User) throws {
         let address = Bundle.main.object(forInfoDictionaryKey: "WorganizerAPIURL") as? String
+        let localConfig = Bundle.main.url(forResource: "Local", withExtension: "plist")
+            .flatMap { NSDictionary(contentsOf: $0) }
+        let endpoint = address?.isEmpty == false ? address : localConfig?["WorganizerAPIURL"] as? String
         if AppAuthentication.isLocal {
             baseURL = URL(string: "http://127.0.0.1:3101")!
-        } else if let address, let url = URL(string: address), url.scheme == "https", url.host != nil {
+        } else if let endpoint, let url = URL(string: endpoint), url.scheme == "https", url.host != nil {
             baseURL = url
         } else {
             #if targetEnvironment(simulator)

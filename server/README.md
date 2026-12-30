@@ -29,7 +29,9 @@ In another terminal, run `rtk bun run start:local` from `server/`. It creates Al
 
 Before building the iPhone app, download the iOS configuration from Firebase and save it locally as `iphone/GoogleService-Info.plist`. For Google sign-in, match the URL scheme in `iphone/Info.plist` to the downloaded file’s `REVERSED_CLIENT_ID`.
 
-Run the Debug iPhone simulator build with the `--local` launch argument. The login screen offers both test accounts. The app uses the Firebase Auth emulator and schedules reminders on the simulator for the signed-in recipient. Live FCM is disabled in this mode. For the normal Google sign-in flow, launch without `--local`. On a physical device set the Xcode build setting `WORGANIZER_API_URL` to an HTTPS server address.
+Run the Debug iPhone simulator build with the `--local` launch argument. The login screen offers both test accounts. The app uses the Firebase Auth emulator and schedules reminders on the simulator for the signed-in recipient. Live FCM is disabled in this mode.
+
+For Google sign-in, launch without `--local`. Create `iphone/worganizer/Local.plist` with a string key named `WorganizerAPIURL` and your server's HTTPS address as its value. Git ignores this file. The Xcode build setting `WORGANIZER_API_URL` takes precedence when set.
 
 ## Sync contract
 

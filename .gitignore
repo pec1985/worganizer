@@ -2,5 +2,6 @@
 .env
 *-firebase-adminsdk-*.json
 /iphone/GoogleService-Info.plist
+/iphone/worganizer/Local.plist
 xcuserdata/
 *.xcuserstate
