@@ -29,6 +29,8 @@ final class OrganizerSession {
         baseline?.week.timeZone.flatMap(TimeZone.init(identifier:)) ?? .current
     }
 
+    var nextRollover: Date? { baseline?.week.nextRollover }
+
     init(user: FirebaseAuth.User) throws {
         uid = user.uid
         email = user.email ?? ""

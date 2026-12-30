@@ -5,6 +5,7 @@ struct ChecklistSection: View {
     let title: String
     let items: [Todo]
     var day: Weekday?
+    var date: Date?
     var list: TodoList?
 
     @Environment(\.modelContext) private var context
@@ -26,9 +27,9 @@ struct ChecklistSection: View {
         return ordered
     }
 
-    private func assignmentTint(for item: Todo) -> Color? {
+    private func assignmentColor(for item: Todo) -> Color? {
         #if os(iOS)
-        if day != nil, let uid = item.assignedTo {
+        if let uid = item.assignedTo {
             return session?.assignmentColor(for: uid).color
         }
         #endif
@@ -38,17 +39,23 @@ struct ChecklistSection: View {
     var body: some View {
         let rows = self.rows
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.headline)
-                .padding(.bottom, 4)
+            HStack {
+                Text(title).font(.headline)
+                if let date {
+                    Spacer()
+                    Text(date, format: .dateTime.month(.abbreviated).day())
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.bottom, 4)
             let content = ForEach(rows, id: \.rowID) { item in
-                let tint = assignmentTint(for: item)
                 let row = HStack(alignment: .top, spacing: 8) {
                     Button {
                         item.completed.toggle()
                     } label: {
                         Image(systemName: item.completed ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(tint ?? (item.completed ? Color.accentColor : Color.secondary))
+                            .foregroundStyle(item.completed ? Color.accentColor : Color.secondary)
                             .frame(width: 30, height: 36)
                     }
                     .buttonStyle(.plain)
@@ -64,6 +71,7 @@ struct ChecklistSection: View {
 
                     ChecklistEditor(
                         item: item,
+                        assignmentColor: assignmentColor(for: item),
                         focus: focus,
                         onChange: { change($0, in: item, rows: rows) },
                         onReturn: { split(item, at: $0, rows: rows) },
@@ -84,7 +92,6 @@ struct ChecklistSection: View {
                     }
                     #endif
                 }
-                .background((tint ?? .clear).opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
                 if reordering != nil && item !== draft {
                     row
                         .contentShape(Rectangle())

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ChecklistEditor {
     let item: Todo
+    let assignmentColor: Color?
     let focus: RowFocus?
     let onChange: (String) -> Void
     let onReturn: (NSRange) -> Void
@@ -26,12 +27,13 @@ extension ChecklistEditor: UIViewRepresentable {
     }
 
     func updateUIView(_ view: RowTextView, context: Context) {
+        let colorChanged = view.editor?.assignmentColor != assignmentColor
         view.editor = self
         let changed = view.text != item.title && view.markedTextRange == nil
         if changed {
             view.text = item.title
         }
-        if changed || view.completed != item.completed {
+        if changed || colorChanged || view.completed != item.completed {
             view.updateStyle()
         }
         view.applyFocus()
@@ -54,7 +56,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
         self.completed = completed
         let attributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.preferredFont(forTextStyle: .body),
-            .foregroundColor: completed ? UIColor.secondaryLabel : UIColor.label,
+            .foregroundColor: editor?.assignmentColor.map { UIColor($0) }
+                ?? (completed ? UIColor.secondaryLabel : UIColor.label),
             .strikethroughStyle: completed ? NSUnderlineStyle.single.rawValue : 0
         ]
         let range = NSRange(location: 0, length: textStorage.length)

@@ -110,11 +110,34 @@ private struct WeekView: View {
     @Environment(OrganizerSession.self) private var session: OrganizerSession?
     #endif
 
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2
+        #if os(iOS)
+        calendar.timeZone = session?.weekTimeZone ?? .current
+        #endif
+        return calendar
+    }
+
+    private var weekDate: Date {
+        #if os(iOS)
+        // The family week can roll over on Sunday evening, before calendar Monday.
+        if let rollover = session?.nextRollover { return rollover }
+        #endif
+        return .now
+    }
+
     var body: some View {
+        let calendar = self.calendar
+        let monday = calendar.dateInterval(of: .weekOfYear, for: weekDate)?.start
         ScrollView {
             VStack(spacing: 16) {
-                ForEach(Weekday.allCases, id: \.self) { day in
-                    ChecklistSection(title: day.rawValue, items: items.filter { $0.day == day }, day: day)
+                ForEach(Array(Weekday.allCases.enumerated()), id: \.element) { index, day in
+                    let date = day == .backlog ? nil : monday.flatMap {
+                        calendar.date(byAdding: .day, value: index, to: $0)
+                    }
+                    ChecklistSection(title: day.rawValue, items: items.filter { $0.day == day },
+                                     day: day, date: date)
                 }
             }
             #if os(iOS)
@@ -125,6 +148,7 @@ private struct WeekView: View {
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
+        .environment(\.timeZone, calendar.timeZone)
         #if os(iOS)
         .refreshable { await session?.sync(refresh: true) }
         #endif
@@ -190,14 +214,23 @@ enum AssignmentColor: String, CaseIterable {
         switch self {
         case .standard: nil
         case .blue: .blue
-        case .green: .green
-        case .orange: .orange
+        case .green: readableColor(light: 0x008044, dark: .systemGreen)
+        case .orange: readableColor(light: 0xB65400, dark: .systemOrange)
         case .pink: .pink
         case .purple: .purple
         case .red: .red
-        case .teal: .teal
-        case .yellow: .yellow
+        case .teal: readableColor(light: 0x007787, dark: .systemTeal)
+        case .yellow: readableColor(light: 0x967000, dark: .systemYellow)
         }
+    }
+
+    private func readableColor(light: Int, dark: UIColor) -> Color {
+        Color(uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark { return dark }
+            return UIColor(red: CGFloat(light >> 16) / 255,
+                           green: CGFloat((light >> 8) & 255) / 255,
+                           blue: CGFloat(light & 255) / 255, alpha: 1)
+        })
     }
 }
 #endif
@@ -220,14 +253,16 @@ private struct SettingsView: View {
                         set: { session.setAssignmentColor($0) }
                     )) {
                         ForEach(AssignmentColor.allCases, id: \.self) { option in
-                            Label {
+                            HStack {
+                                Circle()
+                                    .fill(option.color ?? .secondary)
+                                    .frame(width: 14, height: 14)
                                 Text(option.rawValue.capitalized)
-                            } icon: {
-                                Image(systemName: "circle.fill").foregroundStyle(option.color ?? .secondary)
                             }
                             .tag(option)
                         }
                     }
+                    .pickerStyle(.navigationLink)
                     Button("Sign out", role: .destructive) {
                         Task { await session.signOut() }
                     }
