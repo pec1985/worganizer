@@ -106,7 +106,7 @@ Use stable client-generated UUIDs for lists and rows. Each write replaces one co
 
 An item has `id`, `title`, `completed`, a zero-based `position` and optional `assignedTo` (Firebase UID or null). Week items also have `day` (Monday through Sunday or Backlog) and optional `remindAt` (ISO 8601 with an offset or null).
 
-List access is `Private` or `Shared`. Only the owner may change list settings or membership. Shared-list assignments may target the owner or a member. Private lists have no members or assignees. The server supplies `ownerUid` on reads.
+List access is `Private` or `Shared`. To create a shared list or switch a private list to Shared, include at least one other user's UID in `memberUids`. Only the owner may change list settings or membership. Shared-list assignments may target the owner or a member. Private lists have no members or assignees. The server supplies `ownerUid` on reads.
 
 ## Rollover and reminders
 

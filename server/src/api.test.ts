@@ -92,6 +92,26 @@ test("first sign-ins share one Shopping list with automatic family membership", 
   expect(deletion.statusCode).toBe(403);
 });
 
+test("shared lists require a recipient and owners can repair older lists without members", async () => {
+  await sync("alice");
+  await sync("bob");
+  const id = crypto.randomUUID();
+  const path = "lists/" + id;
+  const input: List = {
+    revision: 0, name: "Packing", access: "Shared", memberUids: [], items: [item("Socks")],
+  };
+  await call("alice", path, input, 422);
+  await db.insertInto("lists").values({ id, owner_id: "alice", name: input.name, access: "Shared" }).execute();
+  await call("alice", path, { ...input, revision: 1 });
+  expect((await sync("bob")).lists.some(list => list.id === id)).toBe(false);
+  await call("alice", path, { ...input, revision: 2, memberUids: ["bob"] });
+  const shared = (await sync("bob")).lists.find(list => list.id === id);
+  expect(shared?.items).toEqual(input.items);
+  expect((await sync("carol")).lists.some(list => list.id === id)).toBe(false);
+  await call("alice", path, { ...input, revision: 3 }, 422);
+  await call("alice", path, { ...input, revision: 3, access: "Private" });
+});
+
 test("private lists stay isolated and shared assignments require membership", async () => {
   await sync("alice");
   await sync("bob");

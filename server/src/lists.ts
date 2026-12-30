@@ -71,6 +71,11 @@ async function saveList(db: Db, uid: string, listId: string, input: List) {
     }
   }
   if ((current?.revision ?? 0) !== input.revision) throw new HttpError(409, "Refresh /v1/sync before retrying");
+  // Older owner-only lists can still sync item edits until their owner picks recipients.
+  if (input.access === "Shared" && !input.memberUids.length &&
+      (current?.access !== "Shared" || current.memberUids.length)) {
+    throw new HttpError(422, "Select at least one other member for a shared list");
+  }
   await validateMembers(db, owner, input);
   const settings = { name: input.name, access: input.access, revision: input.revision + 1 };
   if (current) {

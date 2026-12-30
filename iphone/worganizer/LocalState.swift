@@ -37,6 +37,13 @@ struct LocalState: Equatable {
             if let original = base.lists.first(where: { $0.id == list.id }),
                let local = lists.first(where: { $0.id == list.id }) {
                 list.items = try mergeItems(local.items, list.items, original.items)
+                // A refresh can arrive before the owner's new recipients have been uploaded.
+                if local.memberUids != original.memberUids && local.ownerUid == remote.uid {
+                    guard list.access == local.access,
+                          list.memberUids == original.memberUids || list.memberUids == local.memberUids
+                    else { throw APIError.conflict }
+                    list.memberUids = local.memberUids
+                }
             }
             mergedLists.append(list)
         }
