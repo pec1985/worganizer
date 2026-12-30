@@ -1,0 +1,85 @@
+name: Deploy server
+on:
+  push:
+    branches: [main]
+    paths:
+      - server/**
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: server-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.repository }}@${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set image repository
+        id: image
+        run: echo "repository=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        with:
+          context: ./server
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.image.outputs.repository }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Request Launchpad deployment and wait for readiness
+        env:
+          DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
+          APP_ID: ${{ secrets.DEPLOY_APP_ID }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          IMAGE: ${{ needs.publish.outputs.image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_URL:?Missing DEPLOY_URL}" "${APP_ID:?Missing DEPLOY_APP_ID}" "${DEPLOY_TOKEN:?Missing DEPLOY_TOKEN}"
+          request() {
+            curl --fail --silent --show-error --max-time 30 --proto '=https' \
+              -H "Authorization: Bearer $DEPLOY_TOKEN" "$@"
+          }
+          payload=$(jq -n --arg image "$IMAGE" --arg commitSha "$GITHUB_SHA" '{image: $image, commitSha: $commitSha}')
+          response=$(request -H 'Content-Type: application/json' --data "$payload" \
+            "$DEPLOY_URL/api/apps/$APP_ID/deploy")
+          id=$(jq -er '.id | select(test("^[a-f0-9]+$"))' <<< "$response")
+          for attempt in {1..150}; do
+            result=$(request "$DEPLOY_URL/api/deployments/$id")
+            status=$(jq -er '.status' <<< "$result")
+            echo "Deployment $id: $status"
+            case "$status" in
+              succeeded) exit 0 ;;
+              failed) jq -r '.message' <<< "$result"; exit 1 ;;
+              queued|deploying) sleep 5 ;;
+              *) exit 1 ;;
+            esac
+          done
+          echo 'Timed out waiting for Launchpad'
+          exit 1
