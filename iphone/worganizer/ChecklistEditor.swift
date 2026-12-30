@@ -119,7 +119,12 @@ final class RowTextView: UITextView, UITextViewDelegate {
         editor?.onChange(text)
     }
 
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        editor?.item.isEditing = true
+    }
+
     func textViewDidEndEditing(_ textView: UITextView) {
+        editor?.item.isEditing = false
         editor?.onEndEditing()
     }
 }

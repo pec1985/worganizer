@@ -66,6 +66,7 @@ final class Todo {
     var position = 0
     var day: Weekday?
     var list: TodoList?
+    @Transient var isEditing = false
 
     // Keep the editor mounted when SwiftData assigns an ID to the draft.
     var rowID: ObjectIdentifier { ObjectIdentifier(self) }

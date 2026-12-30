@@ -290,7 +290,11 @@ final class OrganizerSession {
         let items = Dictionary(uniqueKeysWithValues: currentItems.map { ($0.syncID, $0) })
         let listIDs = Set(state.lists.map(\.id))
         let itemIDs = Set((state.week + state.lists.flatMap(\.items)).map(\.id))
-        for item in currentItems where !itemIDs.contains(item.syncID) { context.delete(item) }
+        for item in currentItems where !itemIDs.contains(item.syncID) {
+            // Empty titles are omitted from saves. Keep the editor mounted when the save echoes back.
+            if item.isEditing && item.title.isEmpty { continue }
+            context.delete(item)
+        }
         for list in currentLists where !listIDs.contains(list.syncID) { context.delete(list) }
 
         func applyItems(_ values: [SyncItem], to list: TodoList?) {
