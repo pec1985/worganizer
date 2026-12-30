@@ -33,13 +33,17 @@ final class OrganizerSession {
 
     var nextRollover: Date? { baseline?.week.nextRollover }
 
-    init(user: FirebaseAuth.User) throws {
-        uid = user.uid
-        email = user.email ?? ""
-        api = try OrganizerAPI(user: user)
+    convenience init(user: FirebaseAuth.User) throws {
         // A separate store keeps private lists isolated when family members share a phone.
-        let name = Data(uid.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
+        let name = Data(user.uid.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
         let config = ModelConfiguration(url: URL.applicationSupportDirectory.appendingPathComponent(name + ".store"))
+        try self.init(uid: user.uid, email: user.email ?? "", api: OrganizerAPI(user: user), config: config)
+    }
+
+    init(uid: String, email: String, api: OrganizerAPI, config: ModelConfiguration) throws {
+        self.uid = uid
+        self.email = email
+        self.api = api
         container = try ModelContainer(for: Todo.self, TodoList.self, SyncRecord.self, configurations: config)
         record = try context.fetch(FetchDescriptor<SyncRecord>()).first
         if let record {
@@ -277,7 +281,11 @@ final class OrganizerSession {
         let items = Dictionary(uniqueKeysWithValues: currentItems.map { ($0.syncID, $0) })
         let listIDs = Set(state.lists.map(\.id))
         let itemIDs = Set((state.week + state.lists.flatMap(\.items)).map(\.id))
-        for item in currentItems where !itemIDs.contains(item.syncID) { context.delete(item) }
+        for item in currentItems where !itemIDs.contains(item.syncID) {
+            // Empty titles are omitted from saves. Keep the editor mounted when the save echoes back.
+            if item.isEditing && item.title.isEmpty { continue }
+            context.delete(item)
+        }
         for list in currentLists where !listIDs.contains(list.syncID) { context.delete(list) }
 
         func applyItems(_ values: [SyncItem], to list: TodoList?) {
