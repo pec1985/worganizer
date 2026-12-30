@@ -4,6 +4,7 @@ import { api, sync as readOrganizer } from "./api";
 import { connect } from "./db";
 import { migrate } from "./migrate";
 import { sendReminders } from "./reminders";
+import { writeWeek } from "./week";
 import { ChangeStream } from "./changes";
 import { once } from "node:events";
 import type { List, Week } from "./schema";
@@ -127,6 +128,32 @@ test("private lists stay isolated and shared assignments require a known family 
   await call("alice", path, { ...input, revision: 2, access: "Private", items: [], memberUids: [] });
   expect((await sync("bob")).lists.some(list => list.name === input.name)).toBe(false);
   await call("bob", path, { ...input, revision: 3 }, 404);
+});
+
+test("sync returns a consistent week when a save commits during the snapshot", async () => {
+  const { week } = await sync("alice");
+  const before = await writeWeek(db, "alice", {
+    revision: week.revision,
+    items: [{ ...item("Before"), day: "Monday", remindAt: "2099-01-01T10:00:00+01:00" }],
+  });
+  let saved = false;
+  const reader = db.withPlugin({
+    transformQuery: ({ node }) => node,
+    async transformResult({ result }) {
+      // Commit the save after the settings query returns, before sync can issue another query.
+      if (result.rows[0]?.nextRollover) {
+        await writeWeek(db, "alice", {
+          revision: before.revision, items: [{ ...item("After"), day: "Tuesday", remindAt: null }],
+        });
+        saved = true;
+      }
+      return result;
+    },
+  });
+  const snapshot = await readOrganizer(reader, "alice");
+  expect(saved).toBe(true);
+  expect(snapshot.week).toEqual(before);
+  expect(snapshot.week.items[0]?.remindAt).toEqual(new Date("2099-01-01T09:00:00Z"));
 });
 
 test("Sunday rollover, Monday archive, and stale snapshots across a daylight-saving change", async () => {

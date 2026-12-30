@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import type { Routes } from "./api";
 import type { NotifyChange } from "./changes";
 import { validateAssignees, type Db } from "./db";
@@ -13,16 +14,21 @@ export async function rollover(db: Db) {
 }
 
 export async function readWeek(db: Db) {
-  const settings = await db.selectFrom("family_week").select([
+  // PostgreSQL uses one snapshot per statement at READ COMMITTED.
+  const week = await db.selectFrom("family_week").select([
     "revision", "time_zone as timeZone", "next_rollover as nextRollover",
     sql<string>`to_char(sunday_at, 'HH24:MI')`.as("sundayAt"),
     sql<string>`to_char(monday_at, 'HH24:MI')`.as("mondayAt"),
-  ]).executeTakeFirstOrThrow();
-  const items = await db.selectFrom("week_items")
+  ]).select(eb => jsonArrayFrom(eb.selectFrom("week_items")
     .select(["id", "title", "day", "completed", "position", "created_by as createdBy", "assignee_id as assignedTo", "remind_at as remindAt"])
     .where("archived_at", "is", null).orderBy(sql`array_position(${days}::text[], day)`)
-    .orderBy("position").orderBy("created_at").orderBy("id").execute();
-  return { ...settings, items };
+    .orderBy("position").orderBy("created_at").orderBy("id")).as("items"))
+    .executeTakeFirstOrThrow();
+  // JSON aggregation returns reminder timestamps as strings.
+  return {
+    ...week,
+    items: week.items.map(item => ({ ...item, remindAt: item.remindAt ? new Date(item.remindAt) : null })),
+  };
 }
 
 async function saveSchedule(db: Db, { timeZone, sundayAt, mondayAt }: Schedule) {
