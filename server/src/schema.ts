@@ -6,7 +6,7 @@ export const id = z.uuid().transform(value => value.toLowerCase());
 export const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Backlog"] as const;
 export const revision = z.int().min(0).max(2147483647);
 export const assignmentColor = z.enum(["default", "blue", "green", "orange", "pink", "purple", "red", "teal", "yellow"]);
-export const members = z.array(uid).max(100).transform(ids => [...new Set(ids)].sort());
+const members = z.array(uid).max(100).transform(ids => [...new Set(ids)].sort());
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const item = z.object({
   id,
@@ -40,6 +40,7 @@ export const list = z.object({
   revision,
   name: z.string().trim().min(1).max(100),
   access: z.enum(["Private", "Shared"]),
+  // Accepted for older clients. Shared access always includes the whole family.
   memberUids: members.default([]),
   items: z.array(item.strict()).max(2000).refine(unique, "Duplicate item ID"),
 }).strict();

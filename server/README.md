@@ -66,7 +66,7 @@ For emulator testing, follow the local setup below and add `"env": {"WORGANIZER_
 | `add_items` | Add one or more items. Omit `listId` for Week. New Week tasks default to Backlog. |
 | `update_item` | Change a title, completion, assignment, day or reminder. Use `beforeId` to reorder or null to move to the end. |
 | `delete_item` | Remove the specified item by ID. |
-| `create_list`, `update_list` | Create, rename or share a checklist. Use `memberUids` for the other members. Private lists are the default. |
+| `create_list`, `update_list` | Create, rename or share a checklist. Shared lists include the whole family. Private lists are the default. |
 | `delete_list` | Delete an owned list with the revision from `get_organizer`. Shopping is permanent. |
 | `set_week_schedule`, `set_assignment_color` | Change the family rollover schedule or your own assignment color. |
 
@@ -98,7 +98,7 @@ For Google sign-in, launch without `--local`. Create `iphone/worganizer/Local.pl
 | GET | `/v1/sync` | Get `uid`, `users`, the shared `week` and accessible `lists` |
 | PUT | `/v1/week` | Replace active items with `{revision, items}` |
 | PUT | `/v1/week/schedule` | Set `{revision, timeZone, sundayAt, mondayAt}` |
-| PUT | `/v1/lists/:id` | Save `{revision, name, access, memberUids, items}`. Use revision 0 for a new list |
+| PUT | `/v1/lists/:id` | Save `{revision, name, access, items}`. Use revision 0 for a new list |
 | DELETE | `/v1/lists/:id` | Owner only. Send the quoted revision in `If-Match` |
 | PUT / DELETE | `/v1/devices/:fid` | Register or remove the current Firebase installation ID |
 
@@ -106,7 +106,7 @@ Use stable client-generated UUIDs for lists and rows. Each write replaces one co
 
 An item has `id`, `title`, `completed`, a zero-based `position` and optional `assignedTo` (Firebase UID or null). Week items also have `day` (Monday through Sunday or Backlog) and optional `remindAt` (ISO 8601 with an offset or null).
 
-List access is `Private` or `Shared`. To create a shared list or switch a private list to Shared, include at least one other user's UID in `memberUids`. Only the owner may change list settings or membership. Shared-list assignments may target the owner or a member. Private lists have no members or assignees. The server supplies `ownerUid` on reads.
+Every family account can see and edit all `Shared` lists, including those created before the account first signed in. Shared items can be assigned to any family member. Only the owner can rename a list, change its access or delete it. `Private` lists are visible only to the owner and have no assignees. For compatibility, reads include `ownerUid` and `memberUids`. The latter lists the other family members for shared lists and is empty for private lists.
 
 ## Rollover and reminders
 

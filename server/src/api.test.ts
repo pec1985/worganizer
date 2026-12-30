@@ -92,27 +92,21 @@ test("first sign-ins share one Shopping list with automatic family membership", 
   expect(deletion.statusCode).toBe(403);
 });
 
-test("shared lists require a recipient and owners can repair older lists without members", async () => {
+test("all family accounts can access existing shared lists and lists created before they signed in", async () => {
   await sync("alice");
-  await sync("bob");
+  const existing = crypto.randomUUID();
+  await db.insertInto("lists").values({ id: existing, owner_id: "alice", name: "Packing", access: "Shared" }).execute();
   const id = crypto.randomUUID();
-  const path = "lists/" + id;
-  const input: List = {
-    revision: 0, name: "Packing", access: "Shared", memberUids: [], items: [item("Socks")],
-  };
-  await call("alice", path, input, 422);
-  await db.insertInto("lists").values({ id, owner_id: "alice", name: input.name, access: "Shared" }).execute();
-  await call("alice", path, { ...input, revision: 1 });
-  expect((await sync("bob")).lists.some(list => list.id === id)).toBe(false);
-  await call("alice", path, { ...input, revision: 2, memberUids: ["bob"] });
-  const shared = (await sync("bob")).lists.find(list => list.id === id);
-  expect(shared?.items).toEqual(input.items);
-  expect((await sync("carol")).lists.some(list => list.id === id)).toBe(false);
-  await call("alice", path, { ...input, revision: 3 }, 422);
-  await call("alice", path, { ...input, revision: 3, access: "Private" });
+  const input = { revision: 0, name: "Errands", access: "Shared", items: [item("Keys")] };
+  await call("alice", "lists/" + id, input, 201);
+  const { lists } = await sync("dana");
+  expect(lists.find(list => list.id === existing)?.memberUids).toContain("dana");
+  expect(lists.find(list => list.id === id)?.items).toEqual(input.items);
+  await call("dana", "lists/" + id, { ...input, revision: 1, items: [item("Keys", "alice")] });
+  expect((await sync("alice")).lists.find(list => list.id === id)?.items[0]?.assignedTo).toBe("alice");
 });
 
-test("private lists stay isolated and shared assignments require membership", async () => {
+test("private lists stay isolated and shared assignments require a known family member", async () => {
   await sync("alice");
   await sync("bob");
   const path = "lists/" + crypto.randomUUID();
@@ -121,8 +115,7 @@ test("private lists stay isolated and shared assignments require membership", as
   };
   await call("alice", path, input, 422);
   input.access = "Shared";
-  await call("alice", path, input, 422);
-  input.memberUids = ["bob"];
+  await call("alice", path, { ...input, items: [item("Dishes", "unknown")] }, 422);
   await call("alice", path, input, 201);
   const shared = (await sync("bob")).lists.find(l => l.name === "Chores");
   expect(shared?.items[0]?.assignedTo).toBe("bob");
@@ -130,7 +123,7 @@ test("private lists stay isolated and shared assignments require membership", as
   await call("bob", path, { ...input, revision: 1, items: [] });
   await call("alice", path, { ...input, revision: 1 }, 409);
   await call("alice", path, { ...input, revision: 2, access: "Private", items: [], memberUids: [] });
-  expect((await sync("bob")).lists).toHaveLength(1);
+  expect((await sync("bob")).lists.some(list => list.name === input.name)).toBe(false);
   await call("bob", path, { ...input, revision: 3 }, 404);
 });
 
@@ -241,7 +234,7 @@ test("MCP tools preserve other items, family permissions and list revisions over
     await alpha("add_items", { listId: shopping.id, items: [{ title: "Milk", day: "Friday" }] }, true);
     const { id: listId, revision } = await alpha("create_list", { name: "Packing" });
     await bravo("add_items", { listId, items: [{ title: "Shoes" }] }, true);
-    await alpha("update_list", { listId, access: "Shared", memberUids: ["bravo"] });
+    await alpha("update_list", { listId, access: "Shared" });
     const { items: [first, second] } = await bravo("add_items", {
       listId, items: [{ title: "Shoes", assignedTo: "bravo" }, { title: "Socks" }],
     });

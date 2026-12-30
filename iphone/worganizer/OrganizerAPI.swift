@@ -53,7 +53,6 @@ struct ListPayload: Codable, Equatable, Identifiable {
     var revision: Int
     var name: String
     var access: ListAccess
-    var memberUids: [String]
     var items: [SyncItem]
 }
 
@@ -139,11 +138,10 @@ struct OrganizerAPI {
         struct Edit: Encodable {
             let name: String
             let access: ListAccess
-            let memberUids: [String]
             let revision: Int
             let items: [SyncItem]
         }
-        let edit = Edit(name: list.name, access: list.access, memberUids: list.memberUids,
+        let edit = Edit(name: list.name, access: list.access,
                         revision: list.revision, items: list.items)
         let data = try await request("lists/" + list.id.uuidString, method: "PUT", body: JSONEncoder().encode(edit))
         return try JSONDecoder().decode(Revision.self, from: data).revision

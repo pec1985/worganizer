@@ -1,5 +1,6 @@
 import { Kysely, PostgresDialect, type Generated } from "kysely";
 import { Pool } from "pg";
+import { HttpError } from "./errors";
 
 type Item = {
   id: string;
@@ -72,6 +73,13 @@ interface Database {
 }
 
 export type Db = Kysely<Database>;
+
+export async function validateAssignees(db: Db, items: { assignedTo: string | null }[]) {
+  const assignees = [...new Set(items.flatMap(item => item.assignedTo ? [item.assignedTo] : []))];
+  if (!assignees.length) return;
+  const users = await db.selectFrom("users").select("uid").where("uid", "in", assignees).execute();
+  if (users.length !== assignees.length) throw new HttpError(422, "Unknown assignee");
+}
 
 export function connect(schema = "public"): Db {
   const { DATABASE_URL, POSTGRES_PASSWORD } = process.env;

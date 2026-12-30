@@ -130,19 +130,12 @@ private struct AssignmentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(OrganizerSession.self) private var session: OrganizerSession?
 
-    private var members: [FamilyMember] {
-        (session?.users ?? []).filter { member in
-            guard let list = item.list else { return true }
-            return list.ownerUID == member.uid || list.memberUIDs.contains(member.uid)
-        }
-    }
-
     var body: some View {
         NavigationStack {
             List {
                 Section(item.title) {
                     option("Unassigned", uid: nil)
-                    ForEach(members) { member in
+                    ForEach(session?.users ?? []) { member in
                         option(member.email, uid: member.uid)
                     }
                 }
