@@ -17,6 +17,47 @@ The API listens on `http://127.0.0.1:3100` and Postgres on `127.0.0.1:55433`. Se
 
 Set `FAMILY_EMAILS` to a comma-separated list of verified Google account addresses. Every `/v1` request needs `Authorization: Bearer <Firebase ID token>` from the project in `FIREBASE_PROJECT_ID`. Firebase UIDs identify users. The first family account creates one shared Shopping list. Every family member can edit it and assign items. The API returns Shopping first and manages membership automatically.
 
+## MCP server
+
+The assistant runs a local stdio process that uses the same API and family permissions as the iPhone app. Install dependencies with `rtk bun install` in `server/`. For a live account, set these variables in the terminal using the Firebase web app configuration and your Worganizer API address.
+
+```sh
+rtk env WORGANIZER_API_URL=https://organizer.example.test FIREBASE_PROJECT_ID=your-project-id WORGANIZER_FIREBASE_API_KEY=your-web-api-key bun run mcp:login
+```
+
+Replace the example values. If you use a custom Firebase auth domain, set `WORGANIZER_FIREBASE_AUTH_DOMAIN` too. Add `127.0.0.1` to Firebase Authentication's authorized domains for the browser sign-in. Open the printed address within five minutes and choose your invited Google account. The login page uses the Firebase web SDK and the API verifies your access before the command saves a refresh token in `~/.config/worganizer/mcp.json` with owner-only permissions. Keep that file private.
+
+Point your MCP client at the absolute paths for Bun and the server entry point. Use `rtk which bun` to find Bun.
+
+```json
+{
+  "mcpServers": {
+    "worganizer": {
+      "command": "/absolute/path/to/bun",
+      "args": ["--no-env-file", "/absolute/path/to/worganizer/server/src/mcp.ts"]
+    }
+  }
+}
+```
+
+The client starts the process on demand. For a terminal launch, run `rtk bun run mcp` from `server/`. To switch accounts, repeat sign-in and restart the MCP client. To remove local access, stop the client and delete the saved session file.
+
+For emulator testing, follow the local setup below and add `"env": {"WORGANIZER_LOCAL_USER": "alpha"}` to the server entry. Use `bravo` for the other account. This connects to the local API on port 3101 and the Auth emulator on port 9099. For managed credentials, supply `WORGANIZER_API_URL` and either `WORGANIZER_ID_TOKEN` or both `WORGANIZER_FIREBASE_API_KEY` and `WORGANIZER_REFRESH_TOKEN` through the MCP client's secret environment. These modes override the saved session.
+
+| Tool | Action |
+|---|---|
+| `get_organizer` | Read the current UID, family members, Week schedule, active tasks and accessible lists. Shopping comes first. |
+| `add_items` | Add one or more items. Omit `listId` for Week. New Week tasks default to Backlog. |
+| `update_item` | Change a title, completion, assignment, day or reminder. Use `beforeId` to reorder or null to move to the end. |
+| `delete_item` | Remove the specified item by ID. |
+| `create_list`, `update_list` | Create, rename or share a checklist. Use `memberUids` for the other members. Private lists are the default. |
+| `delete_list` | Delete an owned list with the revision from `get_organizer`. Shopping is permanent. |
+| `set_week_schedule`, `set_assignment_color` | Change the family rollover schedule or your own assignment color. |
+
+Use the list ID for checklist items, including Shopping. Set `assignedTo` to a family UID and `remindAt` to a future ISO 8601 timestamp with an offset. Use null to clear either field. Reminders use the app's existing delivery settings. Device registration and iOS notification permissions stay on the phone.
+
+Each item edit reads the latest collection and submits its revision. If another edit wins, call `get_organizer` again and review the changes before retrying.
+
 ## Local iPhone testing
 
 Start Docker Postgres as above. From the repository root, start the Auth emulator in its own terminal.

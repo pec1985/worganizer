@@ -7,6 +7,7 @@ import type { Db } from "./db";
 import { readLists, listRoutes } from "./lists";
 import { readWeek, weekRoutes } from "./week";
 import { deviceRoutes } from "./devices";
+import { assignmentColor } from "./schema";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -46,7 +47,7 @@ export function api(db: Db, authenticate: Authenticate) {
     family.addHook("preHandler", async request => ensureUser(db, request.user));
     family.withTypeProvider<ZodTypeProvider>().put("/assignment-color", {
       schema: { body: z.object({
-        color: z.enum(["default", "blue", "green", "orange", "pink", "purple", "red", "teal", "yellow"]),
+        color: assignmentColor,
       }).strict() },
     }, async ({ user, body }, reply) => {
       await db.updateTable("users").set({ assignment_color: body.color }).where("uid", "=", user.uid).execute();

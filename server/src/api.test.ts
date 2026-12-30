@@ -6,6 +6,8 @@ import { migrate } from "./migrate";
 import { sendReminders } from "./reminders";
 import type { List, Week } from "./schema";
 import { HttpError } from "./errors";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const pool = connect();
 const schema = "test_" + crypto.randomUUID().replaceAll("-", "");
@@ -179,4 +181,70 @@ test("competing writes cannot both replace a week snapshot", async () => {
   const results = await Promise.all([write("alice"), write("bob")]);
   expect(results.map(r => r.statusCode).sort()).toEqual([200, 409]);
   expect((await sync("alice")).week.items).toHaveLength(1);
+});
+
+test("MCP tools preserve other items, family permissions and list revisions over stdio", async () => {
+  const service = api(db, async authorization => {
+    const uid = authorization?.match(/^Bearer (alpha|bravo)$/)?.[1];
+    if (!uid) throw new HttpError(401, "Missing credentials");
+    return { uid, email: uid + "@example.test" };
+  });
+  const clients: Client[] = [];
+  try {
+    const url = await service.listen({ host: "127.0.0.1", port: 0 });
+    async function connectAccount(uid: string) {
+      const client = new Client({ name: "test", version: "1" });
+      clients.push(client);
+      await client.connect(new StdioClientTransport({
+        command: process.execPath,
+        args: ["--no-env-file", import.meta.dir + "/mcp.ts"],
+        env: { WORGANIZER_API_URL: url, WORGANIZER_ID_TOKEN: uid },
+      }));
+      return async (name: string, args: Record<string, unknown> = {}, error = false) => {
+        const result = await client.callTool({ name, arguments: args });
+        expect(Boolean(result.isError)).toBe(error);
+        const text = (result.content as { text: string }[])[0]!.text;
+        return error ? text : JSON.parse(text);
+      };
+    }
+    const alpha = await connectAccount("alpha");
+    const bravo = await connectAccount("bravo");
+    await alpha("set_assignment_color", { color: "teal" });
+    const data = await bravo("get_organizer");
+    expect(data.users).toContainEqual(expect.objectContaining({ uid: "alpha", assignmentColor: "teal" }));
+    const shopping = data.lists[0];
+    await bravo("delete_list", { listId: shopping.id, revision: shopping.revision }, true);
+    await alpha("add_items", { listId: shopping.id, items: [{ title: "Milk", day: "Friday" }] }, true);
+    const { id: listId, revision } = await alpha("create_list", { name: "Packing" });
+    await bravo("add_items", { listId, items: [{ title: "Shoes" }] }, true);
+    await alpha("update_list", { listId, access: "Shared", memberUids: ["bravo"] });
+    const { items: [first, second] } = await bravo("add_items", {
+      listId, items: [{ title: "Shoes", assignedTo: "bravo" }, { title: "Socks" }],
+    });
+    await bravo("update_list", { listId, name: "Travel" }, true);
+    await bravo("update_item", { listId, itemId: second.id, beforeId: first.id, completed: true });
+    await alpha("delete_list", { listId, revision }, true);
+    const updated = await alpha("update_list", { listId, name: "Travel" });
+    const shared = (await bravo("get_organizer")).lists.find((l: { id: string }) => l.id === listId);
+    expect(shared.items).toMatchObject([{ title: "Socks", completed: true }, { title: "Shoes", assignedTo: "bravo" }]);
+    await alpha("delete_list", { listId, revision: updated.revision });
+
+    const { items: [task] } = await alpha("add_items", {
+      items: [{ title: "Call", assignedTo: "bravo", remindAt: "2099-01-01T10:00:00+01:00" }],
+    });
+    expect(task.day).toBe("Backlog");
+    await bravo("update_item", { itemId: task.id, day: "Friday", remindAt: null, assignedTo: null });
+    const { week } = await alpha("get_organizer");
+    expect(week.items).toContainEqual(expect.objectContaining({
+      id: task.id, day: "Friday", createdBy: "alpha", assignedTo: null, remindAt: null,
+    }));
+    await alpha("delete_item", { itemId: task.id });
+    const schedule = await bravo("set_week_schedule", { sundayAt: "17:00" });
+    expect((await alpha("get_organizer")).week).toMatchObject({
+      sundayAt: "17:00", mondayAt: week.mondayAt, revision: schedule.revision,
+    });
+  } finally {
+    await Promise.all(clients.map(client => client.close()));
+    await service.close();
+  }
 });
