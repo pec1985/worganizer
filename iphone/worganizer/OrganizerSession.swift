@@ -218,7 +218,6 @@ final class OrganizerSession {
             if list.ownerUID != value.ownerUid { list.ownerUID = value.ownerUid }
             if list.name != value.name { list.name = value.name }
             if list.access != value.access { list.access = value.access }
-            if list.memberUIDs != value.memberUids { list.memberUIDs = value.memberUids }
             applyItems(value.items, to: list)
         }
     }

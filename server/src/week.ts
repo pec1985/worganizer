@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import type { Routes } from "./api";
-import type { Db } from "./db";
+import { validateAssignees, type Db } from "./db";
 import { HttpError } from "./errors";
 import { days, schedule, week, type Schedule, type Week } from "./schema";
 
@@ -34,11 +34,7 @@ async function saveSchedule(db: Db, { timeZone, sundayAt, mondayAt }: Schedule) 
 
 async function saveItems(db: Db, uid: string, items: Week["items"]) {
   const ids = items.map(item => item.id);
-  const assignees = [...new Set(items.flatMap(item => item.assignedTo ? [item.assignedTo] : []))];
-  if (assignees.length) {
-    const members = await db.selectFrom("users").select("uid").where("uid", "in", assignees).execute();
-    if (members.length !== assignees.length) throw new HttpError(422, "Unknown assignee");
-  }
+  await validateAssignees(db, items);
   // Only omitted active rows are explicit deletions. Archived completions stay in Postgres.
   const remove = db.deleteFrom("week_items").where("archived_at", "is", null);
   if (!ids.length) return remove.execute();

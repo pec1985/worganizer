@@ -41,7 +41,6 @@ enum ListAccess: String, CaseIterable, Codable {
 final class TodoList {
     var syncID = UUID()
     var ownerUID: String?
-    var memberUIDs: [String] = []
     var name: String
     var access: ListAccess
     var createdAt = Date()

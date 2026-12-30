@@ -18,9 +18,9 @@ struct ContentView: View {
                     WeekView()
                 }
             }
-            Tab("Shopping", systemImage: "cart") {
+            Tab("Lists", systemImage: "list.bullet") {
                 NavigationStack {
-                    ShoppingView(lists: lists)
+                    ListsView(lists: lists)
                 }
             }
             Tab("Settings", systemImage: "gearshape") {
@@ -121,7 +121,7 @@ private struct WeekView: View {
     }
 }
 
-private struct ShoppingView: View {
+private struct ListsView: View {
     let lists: [TodoList]
     @State private var selectedList: TodoList?
 
@@ -149,21 +149,10 @@ private struct ListView: View {
     let list: TodoList
     #if os(iOS)
     @Environment(OrganizerSession.self) private var session: OrganizerSession?
-    @State private var choosingMembers = false
     #endif
 
     var body: some View {
         ScrollView {
-            #if os(iOS)
-            if let session, list.ownerUID == session.uid, list.access == .shared, list.memberUIDs.isEmpty {
-                Button("Choose who can see this list", systemImage: "person.badge.plus") {
-                    choosingMembers = true
-                }
-                .sheet(isPresented: $choosingMembers) {
-                    ListForm(list: list)
-                }
-            }
-            #endif
             ChecklistSection(
                 title: list.access.rawValue,
                 items: list.items,
@@ -250,7 +239,7 @@ private struct SettingsView: View {
         }
         .navigationTitle("Settings")
         .sheet(isPresented: $creatingList) {
-            ListForm()
+            NewListView()
         }
     }
 }
@@ -261,106 +250,55 @@ private extension ListAccess {
     }
 }
 
-private struct ListForm: View {
-    let list: TodoList?
+private struct NewListView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
-    @State private var access: ListAccess
+    @State private var access = ListAccess.personal
     #if os(iOS)
     @Environment(OrganizerSession.self) private var session: OrganizerSession?
-    @State private var members = Set<String>()
-
-    private var recipients: [FamilyMember] {
-        (session?.users ?? []).filter { $0.uid != session?.uid }
-    }
     #endif
     @FocusState private var focused: Bool
-
-    init(list: TodoList? = nil) {
-        self.list = list
-        _access = State(initialValue: list?.access ?? .personal)
-    }
 
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var canSave: Bool {
-        #if os(iOS)
-        if access == .shared && members.isEmpty { return false }
-        #endif
-        return list != nil || !trimmedName.isEmpty
-    }
-
     var body: some View {
         NavigationStack {
             Form {
-                if list == nil {
-                    TextField("List name", text: $name)
-                        .focused($focused)
-                    Picker("Access", selection: $access) {
-                        ForEach(ListAccess.allCases, id: \.self) { option in
-                            Text(option.rawValue).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                #if os(iOS)
-                if access == .shared, session != nil {
-                    Section("Share with") {
-                        if recipients.isEmpty {
-                            Text("Other family members will appear here after they sign in.")
-                        }
-                        ForEach(recipients) { member in
-                            Toggle(member.email, isOn: Binding(
-                                get: { members.contains(member.uid) },
-                                set: { selected in
-                                    if selected { members.insert(member.uid) }
-                                    else { members.remove(member.uid) }
-                                }
-                            ))
-                        }
+                TextField("List name", text: $name)
+                    .focused($focused)
+                Picker("Access", selection: $access) {
+                    ForEach(ListAccess.allCases, id: \.self) { option in
+                        Text(option.rawValue).tag(option)
                     }
                 }
-                #endif
+                .pickerStyle(.segmented)
+                if access == .shared {
+                    Text("Everyone in your family can see and edit this list.")
+                        .foregroundStyle(.secondary)
+                }
             }
-            .navigationTitle(list?.name ?? "New list")
+            .navigationTitle("New list")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(list == nil ? "Create" : "Share") {
+                    Button("Create") {
+                        let list = TodoList(name: trimmedName, access: access)
                         #if os(iOS)
-                        if let list {
-                            list.memberUIDs = members.sorted()
-                            dismiss()
-                            return
-                        }
+                        list.ownerUID = session?.uid
                         #endif
-                        let newList = TodoList(name: trimmedName, access: access)
-                        #if os(iOS)
-                        newList.ownerUID = session?.uid
-                        if access == .shared { newList.memberUIDs = members.sorted() }
-                        #endif
-                        context.insert(newList)
+                        context.insert(list)
                         dismiss()
                     }
-                    .disabled(!canSave)
+                    .disabled(trimmedName.isEmpty)
                 }
             }
-            .onAppear { focused = list == nil }
-            #if os(iOS)
-            .task(id: access) {
-                guard access == .shared else { return }
-                await session?.sync(refresh: true)
-            }
-            .onChange(of: recipients.map(\.uid), initial: true) { previous, current in
-                if list == nil && (previous.isEmpty || previous == current) { members = Set(current) }
-            }
-            #endif
+            .onAppear { focused = true }
         }
     }
 }
