@@ -13,8 +13,12 @@ struct ItemSettings: View {
 
     var body: some View {
         Menu {
-            if item.day != nil {
+            if let day = item.day, day != .backlog {
                 Button("Schedule notification", systemImage: "bell") { present(.reminder) }
+            } else if item.remindAt != nil {
+                Button("Remove notification", systemImage: "bell.slash", role: .destructive) {
+                    item.remindAt = nil
+                }
             }
             Button("Assign to", systemImage: "person") { present(.assignment) }
         } label: {
@@ -40,38 +44,49 @@ struct ItemSettings: View {
 
 private struct ReminderEditor: View {
     let item: Todo
-    @State private var date: Date
+    @State private var time: Date
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var notifications: PushNotifications
     @Environment(OrganizerSession.self) private var session: OrganizerSession?
 
     init(item: Todo) {
         self.item = item
-        let calendar = Calendar.current
-        let nextHour = Date.now.addingTimeInterval(3600)
-        var initial = item.remindAt ?? nextHour
-        if item.remindAt == nil, let day = item.day, day != .backlog,
-           let index = Weekday.allCases.firstIndex(of: day) {
-            let weekday = (index + 1) % 7 + 1
-            let days = (weekday - calendar.component(.weekday, from: nextHour) + 7) % 7
-            initial = calendar.date(byAdding: .day, value: days, to: nextHour) ?? nextHour
-        }
-        _date = State(initialValue: initial)
+        _time = State(initialValue: item.remindAt ?? Date.now.addingTimeInterval(3600))
+    }
+
+    private var timeZone: TimeZone {
+        session?.weekTimeZone ?? .current
     }
 
     var body: some View {
+        let date = item.day?.reminderDate(at: time, in: timeZone,
+                                          nextOccurrence: item.remindAt == time && time > .now)
         NavigationStack {
             Form {
                 Section {
-                    DatePicker("Date", selection: $date, displayedComponents: .date)
-                    DatePicker("Time", selection: $date, displayedComponents: .hourAndMinute)
+                    if let date {
+                        LabeledContent("Day") {
+                            Text(date, format: .dateTime.weekday(.wide).month().day())
+                        }
+                    }
+                    DatePicker("Time", selection: Binding(
+                        get: { date ?? time },
+                        set: { time = $0 }
+                    ), displayedComponents: .hourAndMinute)
+                    if timeZone != .current {
+                        LabeledContent("Time zone", value: timeZone.identifier)
+                    }
                 } header: {
                     Text(item.title)
                 } footer: {
-                    if item.completed {
+                    if item.day == .backlog {
+                        Text("Move this task to a day to schedule a notification.")
+                    } else if date == nil {
+                        Text("Choose a different time for this day.")
+                    } else if let date, date <= .now {
+                        Text("Choose a future time.")
+                    } else if item.completed {
                         Text("Completed items don’t send reminders.")
-                    } else if date <= .now {
-                        Text("Choose a future date and time.")
                     } else if let uid = item.assignedTo, let recipient = session?.users.first(where: { $0.uid == uid }) {
                         Text("Reminder for \(recipient.email)")
                     } else {
@@ -93,17 +108,19 @@ private struct ReminderEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        item.remindAt = Calendar.current.dateInterval(of: .minute, for: date)?.start ?? date
+                        guard let date, date > .now else { return }
+                        item.remindAt = date
                         dismiss()
                         if notifications.authorization == .notDetermined,
                            item.assignedTo == nil || item.assignedTo == session?.uid {
                             Task { await notifications.requestPermission() }
                         }
                     }
-                    .disabled(date <= .now)
+                    .disabled((date ?? .distantPast) <= .now)
                 }
             }
         }
+        .environment(\.timeZone, timeZone)
         .presentationDetents([.medium, .large])
     }
 }

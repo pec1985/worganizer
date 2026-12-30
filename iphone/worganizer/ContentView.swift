@@ -106,7 +106,11 @@ private struct WeekView: View {
                     ChecklistSection(title: day.rawValue, items: items.filter { $0.day == day }, day: day)
                 }
             }
+            #if os(iOS)
+            .reorderItems(items, timeZone: session?.weekTimeZone ?? .current)
+            #else
             .reorderItems(items)
+            #endif
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
