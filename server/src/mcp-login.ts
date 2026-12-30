@@ -2,6 +2,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { organizerClient, sessionPath, sessionSchema } from "./mcp-client";
+import { googleSignInPage } from "./google-sign-in";
 
 const config = z.object({
   apiKey: z.string().min(1),
@@ -15,36 +16,7 @@ const config = z.object({
 const apiUrl = process.env.WORGANIZER_API_URL;
 if (!apiUrl) throw new Error("Set WORGANIZER_API_URL to the Worganizer API address.");
 const path = "/" + crypto.randomUUID();
-const page = `<!doctype html>
-<meta charset="utf-8">
-<title>Worganizer sign-in</title>
-<button id="login">Sign in to Worganizer with Google</button>
-<p id="status" role="status"></p>
-<script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-  import { initializeAuth, inMemoryPersistence, browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup }
-    from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-  const auth = initializeAuth(initializeApp(${JSON.stringify(config).replaceAll("<", "\\u003c")}), {
-    persistence: inMemoryPersistence, popupRedirectResolver: browserPopupRedirectResolver
-  });
-  const button = document.querySelector("#login");
-  const status = document.querySelector("#status");
-  button.onclick = async () => {
-    button.disabled = true;
-    try {
-      const { user } = await signInWithPopup(auth, new GoogleAuthProvider());
-      const response = await fetch(location.pathname, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken: user.refreshToken })
-      });
-      status.textContent = await response.text();
-      button.disabled = response.ok;
-    } catch (error) {
-      status.textContent = error.code || "Sign-in failed.";
-      button.disabled = false;
-    }
-  };
-</script>`;
+const page = googleSignInPage(config);
 
 const server = Bun.serve({
   hostname: "127.0.0.1",

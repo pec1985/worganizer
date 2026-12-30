@@ -16,12 +16,25 @@ declare module "fastify" {
 }
 
 export type Routes = FastifyPluginAsyncZod<{ db: Db }>;
-type Authenticate = (authorization?: string) => Promise<User>;
+export type Authenticate = (authorization?: string) => Promise<User>;
 
 export async function ensureUser(db: Db, user: User) {
   await db.insertInto("users").values(user)
     .onConflict(c => c.column("uid").doUpdateSet({ email: user.email }).where("users.email", "!=", user.email))
     .execute();
+}
+
+export async function sync(db: Db, uid: string) {
+  return db.transaction().execute(async tx => {
+    await sql`SELECT advance_week(now())`.execute(tx);
+    const users = await tx.selectFrom("users")
+      .select(["uid", "email", "assignment_color as assignmentColor"]).orderBy("email").execute();
+    return { uid, users, week: await readWeek(tx), lists: await readLists(tx, uid) };
+  });
+}
+
+export async function setColor(db: Db, uid: string, color: z.infer<typeof assignmentColor>) {
+  await db.updateTable("users").set({ assignment_color: color }).where("uid", "=", uid).execute();
 }
 
 export function api(db: Db, authenticate: Authenticate) {
@@ -50,15 +63,10 @@ export function api(db: Db, authenticate: Authenticate) {
         color: assignmentColor,
       }).strict() },
     }, async ({ user, body }, reply) => {
-      await db.updateTable("users").set({ assignment_color: body.color }).where("uid", "=", user.uid).execute();
+      await setColor(db, user.uid, body.color);
       return reply.code(204).send();
     });
-    family.get("/sync", async ({ user }) => db.transaction().execute(async tx => {
-      await sql`SELECT advance_week(now())`.execute(tx);
-      const users = await tx.selectFrom("users")
-        .select(["uid", "email", "assignment_color as assignmentColor"]).orderBy("email").execute();
-      return { uid: user.uid, users, week: await readWeek(tx), lists: await readLists(tx, user.uid) };
-    }));
+    family.get("/sync", async ({ user }) => sync(db, user.uid));
     family.register(weekRoutes, { db });
     family.register(listRoutes, { db });
     family.register(deviceRoutes, { db });

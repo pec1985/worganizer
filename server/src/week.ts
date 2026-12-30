@@ -68,9 +68,17 @@ async function updateWeek(db: Db, revision: number, write: (tx: Db) => Promise<u
   });
 }
 
+export function writeWeek(db: Db, uid: string, input: Week) {
+  return updateWeek(db, input.revision, tx => saveItems(tx, uid, input.items));
+}
+
+export function writeSchedule(db: Db, input: Schedule) {
+  return updateWeek(db, input.revision, tx => saveSchedule(tx, input));
+}
+
 export const weekRoutes: Routes = async (app, { db }) => {
   app.put("/week", { schema: { body: week } }, async ({ body, user }) =>
-    updateWeek(db, body.revision, tx => saveItems(tx, user.uid, body.items)));
+    writeWeek(db, user.uid, body));
   app.put("/week/schedule", { schema: { body: schedule } }, async ({ body }) =>
-    updateWeek(db, body.revision, tx => saveSchedule(tx, body)));
+    writeSchedule(db, body));
 };

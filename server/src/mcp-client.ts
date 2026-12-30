@@ -2,9 +2,9 @@ import { z } from "zod";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { HttpError } from "./errors";
-import { id, list, schedule, uid, week } from "./schema";
+import { id, list, schedule, uid, week, type List, type Week, type Schedule, assignmentColor } from "./schema";
 
-const snapshot = z.object({
+export const snapshot = z.object({
   uid,
   users: z.array(z.object({ uid, email: z.string(), assignmentColor: z.string().nullable() })),
   week: week.extend({ ...schedule.shape, nextRollover: z.string() }),
@@ -12,6 +12,15 @@ const snapshot = z.object({
 });
 
 export type Snapshot = z.infer<typeof snapshot>;
+
+export type OrganizerClient = {
+  sync(): Promise<Snapshot>;
+  writeWeek(input: Week): Promise<unknown>;
+  writeSchedule(input: Schedule): Promise<unknown>;
+  writeList(id: string, input: List): Promise<unknown>;
+  deleteList(id: string, revision: number): Promise<unknown>;
+  setColor(color: z.infer<typeof assignmentColor>): Promise<unknown>;
+};
 
 export const sessionPath = join(homedir(), ".config", "worganizer", "mcp.json");
 export const sessionSchema = z.object({
@@ -85,7 +94,7 @@ function credentials(env: NodeJS.ProcessEnv) {
   };
 }
 
-export function organizerClient(env: NodeJS.ProcessEnv) {
+export function organizerClient(env: NodeJS.ProcessEnv): OrganizerClient {
   const url = env.WORGANIZER_LOCAL_USER ? "http://127.0.0.1:3101" : env.WORGANIZER_API_URL;
   if (!url || !URL.canParse(url)) throw new Error("Set WORGANIZER_API_URL to the Worganizer API address.");
   const base = new URL(url);
@@ -112,7 +121,10 @@ export function organizerClient(env: NodeJS.ProcessEnv) {
   }
   return {
     sync: async () => snapshot.parse(await request("sync", "GET")),
-    put: (path: string, body: unknown) => request(path, "PUT", body),
+    writeWeek: input => request("week", "PUT", input),
+    writeSchedule: input => request("week/schedule", "PUT", input),
+    writeList: (id, input) => request("lists/" + id, "PUT", input),
+    setColor: color => request("assignment-color", "PUT", { color }),
     deleteList: (id: string, revision: number) => request("lists/" + id, "DELETE", undefined, revision),
   };
 }

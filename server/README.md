@@ -17,7 +17,23 @@ The API listens on `http://127.0.0.1:3100` and Postgres on `127.0.0.1:55433`. Se
 
 Set `FAMILY_EMAILS` to a comma-separated list of verified Google account addresses. Every `/v1` request needs `Authorization: Bearer <Firebase ID token>` from the project in `FIREBASE_PROJECT_ID`. Firebase UIDs identify users. The first family account creates one shared Shopping list. Every family member can edit it and assign items. The API returns Shopping first and manages membership automatically.
 
-## MCP server
+## Remote MCP with ChatGPT or Claude
+
+The API can serve the nine Worganizer tools over Streamable HTTP. Set the following values in the server's private runtime environment. The lowercase variable `origin` enables remote MCP and defines the public address for discovery, sign-in and token validation. Leave it unset to disable remote access.
+
+| Variable | Value |
+|---|---|
+| `origin` | Public HTTPS origin of the API, including the scheme and hostname. Omit paths, query strings and credentials. |
+| `WORGANIZER_FIREBASE_API_KEY` | Web API key for the same Firebase project the iPhone app uses |
+| `WORGANIZER_FIREBASE_AUTH_DOMAIN` | Optional custom Firebase Auth domain. Defaults to the project's `firebaseapp.com` domain. |
+
+1. Keep the existing `FIREBASE_PROJECT_ID`, Google sign-in provider and `FAMILY_EMAILS` settings. In Firebase Authentication, add the hostname from `origin` to **Authorized domains**. Use the Firebase web app configuration for the API key.
+2. Apply the migrations with `rtk bun run migrate` and restart the API. The Docker startup command runs migrations automatically. Route HTTPS requests for `/mcp`, `/.well-known/*`, `/register`, `/authorize`, `/token` and `/revoke` to this API. Preserve the authorization and origin headers.
+3. Use the value of `origin` followed by `/mcp` as the remote connector URL. Choose **OAuth** with **dynamic client registration** in ChatGPT or **Automatic registration (DCR)** in Claude. The server accepts the stable ChatGPT and Claude web callback URLs. Each person signs in with their invited Google account and explicitly approves access.
+
+The `worganizer` scope allows reading and changing the signed-in member's accessible data, including private checklists and family settings. Worganizer checks the Firebase ID token during consent and issues its own MCP tokens. The browser sends the Firebase token only to Worganizer. The connector receives a one-hour access token and a rotating refresh token that expires after 30 days of inactivity. Removing an email from `FAMILY_EMAILS` and restarting the server blocks that account's MCP access. A connector can revoke its grant at `/revoke`.
+
+## Local MCP server
 
 The assistant runs a local stdio process that uses the same API and family permissions as the iPhone app. Install dependencies with `rtk bun install` in `server/`. For a live account, set these variables in the terminal using the Firebase web app configuration and your Worganizer API address.
 
