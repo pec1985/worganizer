@@ -91,23 +91,31 @@ async function saveList(db: Db, uid: string, listId: string, input: List) {
   return { id: listId, revision: settings.revision };
 }
 
+export function writeList(db: Db, uid: string, listId: string, input: List) {
+  return db.transaction().execute(tx => saveList(tx, uid, listId, input));
+}
+
+export async function deleteList(db: Db, uid: string, listId: string, revision: number) {
+  await db.transaction().execute(async tx => {
+    const current = await tx.selectFrom("lists").select(["revision", "is_shopping"])
+      .where("id", "=", listId).where("owner_id", "=", uid).forUpdate().executeTakeFirst();
+    if (!current) throw new HttpError(404, "List not found");
+    if (current.is_shopping) throw new HttpError(403, "The family Shopping list cannot be deleted");
+    if (current.revision !== revision) throw new HttpError(409, "Refresh /v1/sync before retrying");
+    await tx.deleteFrom("lists").where("id", "=", listId).execute();
+  });
+}
+
 export const listRoutes: Routes = async (app, { db }) => {
   const params = z.object({ id });
   app.put("/lists/:id", { schema: { params, body: list } }, async ({ user, params, body }, reply) => {
-    const result = await db.transaction().execute(tx => saveList(tx, user.uid, params.id, body));
+    const result = await writeList(db, user.uid, params.id, body);
     return reply.code(body.revision === 0 ? 201 : 200).send(result);
   });
   app.delete("/lists/:id", { schema: { params } }, async ({ user, params, headers }, reply) => {
     const revision = headers["if-match"]?.match(/^"(\d+)"$/);
     if (!revision) throw new HttpError(428, "Send the list revision in If-Match");
-    await db.transaction().execute(async tx => {
-      const current = await tx.selectFrom("lists").select(["revision", "is_shopping"])
-        .where("id", "=", params.id).where("owner_id", "=", user.uid).forUpdate().executeTakeFirst();
-      if (!current) throw new HttpError(404, "List not found");
-      if (current.is_shopping) throw new HttpError(403, "The family Shopping list cannot be deleted");
-      if (current.revision !== Number(revision[1])) throw new HttpError(409, "Refresh /v1/sync before retrying");
-      await tx.deleteFrom("lists").where("id", "=", params.id).execute();
-    });
+    await deleteList(db, user.uid, params.id, Number(revision[1]));
     return reply.code(204).send();
   });
 };

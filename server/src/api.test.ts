@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { sql } from "kysely";
-import { api } from "./api";
+import { api, sync as readOrganizer } from "./api";
 import { connect } from "./db";
 import { migrate } from "./migrate";
 import { sendReminders } from "./reminders";
@@ -8,6 +8,10 @@ import type { List, Week } from "./schema";
 import { HttpError } from "./errors";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { oauthConfig, registerMcp } from "./mcp-oauth";
 
 const pool = connect();
 const schema = "test_" + crypto.randomUUID().replaceAll("-", "");
@@ -246,5 +250,130 @@ test("MCP tools preserve other items, family permissions and list revisions over
   } finally {
     await Promise.all(clients.map(client => client.close()));
     await service.close();
+  }
+});
+
+test("remote MCP discovers OAuth, authorizes a family account and rotates and revokes tokens", async () => {
+  const verify = async (authorization?: string) => {
+    const uid = authorization?.match(/^Bearer (alpha|bravo)$/)?.[1];
+    if (!uid) throw new HttpError(403, "Account rejected");
+    return { uid, email: uid + "@example.test" };
+  };
+  const service = api(db, verify);
+  const previous = process.env.FAMILY_EMAILS;
+  process.env.FAMILY_EMAILS = "alpha@example.test,bravo@example.test";
+  const client = new Client({ name: "test", version: "1" });
+  try {
+    const origin = "https://organizer.example.test";
+    const serverUrl = new URL(origin + "/mcp");
+    const config = oauthConfig({ origin, FIREBASE_PROJECT_ID: "demo", WORGANIZER_FIREBASE_API_KEY: "test" })!;
+    registerMcp(service, db, verify, config);
+    const fetchFn = async (input: string | URL, init?: RequestInit) => {
+      const request = new Request(String(input), init);
+      const url = new URL(request.url);
+      expect(url.origin).toBe(origin);
+      const response = await service.inject({
+        method: request.method as "GET" | "POST",
+        url: url.pathname + url.search,
+        headers: Object.fromEntries(request.headers),
+        payload: request.body ? await request.text() : undefined,
+      });
+      return new Response(response.statusCode === 204 ? null : response.body, {
+        status: response.statusCode, headers: response.headers as Record<string, string>,
+      });
+    };
+    const unauthorized = await fetchFn(serverUrl, { method: "POST" });
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers.get("www-authenticate")).toContain(origin + "/.well-known/oauth-protected-resource/mcp");
+    const register = (redirect: string) => fetchFn(origin + "/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ redirect_uris: [redirect], token_endpoint_auth_method: "client_secret_post" }),
+    });
+    expect((await register("https://example.test/redirect")).status).toBe(400);
+    const claude = await register("https://claude.ai/api/mcp/auth_callback");
+    expect(claude.status).toBe(201);
+    const credentials = await claude.json() as { client_id: string; client_secret: string };
+    const exchangeSecret = (client_secret: string) => fetchFn(origin + "/token", {
+      method: "POST", body: new URLSearchParams({
+        client_id: credentials.client_id, client_secret, grant_type: "refresh_token", refresh_token: "invalid",
+      }),
+    });
+    expect((await exchangeSecret("invalid")).status).toBe(401);
+    expect((await exchangeSecret(credentials.client_secret)).status).toBe(400);
+    let registration: OAuthClientInformationMixed | undefined;
+    let tokens: OAuthTokens | undefined;
+    let login!: URL;
+    let verifier!: string;
+    const redirectUrl = "https://chatgpt.com/connector_platform_oauth_redirect";
+    const provider: OAuthClientProvider = {
+      redirectUrl, clientMetadata: { redirect_uris: [redirectUrl], token_endpoint_auth_method: "none" },
+      state: () => "test-state",
+      clientInformation: () => registration, saveClientInformation: value => { registration = value; },
+      tokens: () => tokens, saveTokens: value => { tokens = value; },
+      codeVerifier: () => verifier, saveCodeVerifier: value => { verifier = value; },
+      redirectToAuthorization: url => { login = url; },
+    };
+    const options = { serverUrl, fetchFn };
+    expect(await auth(provider, options)).toBe("REDIRECT");
+    expect(login.searchParams.get("resource")).toBe(serverUrl.href);
+    const invalidTarget = new URL(login);
+    invalidTarget.searchParams.set("resource", origin + "/v1");
+    expect((await fetchFn(invalidTarget)).status).toBe(400);
+    const page = await (await fetchFn(login)).text();
+    expect(page).toContain("signInWithPopup");
+    const requestId = page.match(/"requestId":"([^"]+)"/)![1];
+    const approve = (idToken: string) => fetchFn(origin + "/authorize", {
+      method: "POST", headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ requestId, idToken }),
+    });
+    expect((await approve("outsider")).status).toBe(403);
+    const callback = new URL((await (await approve("alpha")).json() as { redirect: string }).redirect);
+    expect(callback.searchParams.get("state")).toBe("test-state");
+    expect(callback.searchParams.get("iss")).toBe(origin);
+    expect((await approve("bravo")).status).toBe(400);
+    const authorizationCode = callback.searchParams.get("code")!;
+    const exchange = { ...options, authorizationCode };
+    const validVerifier = verifier;
+    verifier = "x".repeat(43);
+    await expect(auth(provider, exchange)).rejects.toThrow();
+    verifier = validVerifier;
+    expect(await auth(provider, exchange)).toBe("AUTHORIZED");
+    await expect(auth(provider, exchange)).rejects.toThrow();
+    const first = tokens!;
+    await client.connect(new StreamableHTTPClientTransport(serverUrl, {
+      fetch: fetchFn, requestInit: { headers: { authorization: "Bearer " + first.access_token } },
+    }));
+    expect((await client.listTools()).tools).toHaveLength(9);
+    const result = await client.callTool({ name: "create_list", arguments: { name: "Private notes" } });
+    expect(result.isError).toBeUndefined();
+    expect((await readOrganizer(db, "bravo")).lists.some(list => list.name === "Private notes")).toBe(false);
+    expect((await readOrganizer(db, "alpha")).lists.some(list => list.name === "Private notes")).toBe(true);
+    expect(await auth(provider, options)).toBe("AUTHORIZED");
+    const check = (token: string) => fetchFn(serverUrl, { headers: { authorization: "Bearer " + token } });
+    expect((await check(first.access_token)).status).toBe(401);
+    expect(tokens!.access_token === first.access_token).toBe(false);
+    expect((await check(tokens!.access_token)).status).toBe(405);
+    process.env.FAMILY_EMAILS = "bravo@example.test";
+    expect((await check(tokens!.access_token)).status).toBe(401);
+    process.env.FAMILY_EMAILS = "alpha@example.test,bravo@example.test";
+    const revoke = await fetchFn(origin + "/revoke", {
+      method: "POST", body: new URLSearchParams({ client_id: registration!.client_id, token: tokens!.refresh_token! }),
+    });
+    expect(revoke.status).toBe(200);
+    expect((await check(tokens!.access_token)).status).toBe(401);
+  } finally {
+    if (previous === undefined) delete process.env.FAMILY_EMAILS;
+    else process.env.FAMILY_EMAILS = previous;
+    await client.close();
+    await service.close();
+  }
+});
+
+test("remote MCP requires an explicit HTTPS origin in production", () => {
+  const env = { NODE_ENV: "production", FIREBASE_PROJECT_ID: "demo", WORGANIZER_FIREBASE_API_KEY: "test" };
+  expect(oauthConfig(env)).toBeUndefined();
+  expect(oauthConfig({ ...env, origin: "https://organizer.example.test/" })?.origin).toBe("https://organizer.example.test");
+  for (const origin of ["http://localhost", "https://example.test/mcp", "https://example.test/?x=1", "https://user@example.test"]) {
+    expect(() => oauthConfig({ ...env, origin })).toThrow();
   }
 });
