@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { sql } from "kysely";
 import { api, sync as readOrganizer } from "./api";
 import { connect } from "./db";
@@ -244,6 +244,71 @@ test("WebSockets authorize family members and deliver committed changes by visib
     }
   } finally {
     for (const { socket } of clients) socket.close();
+  }
+});
+
+test("connected phones refresh the roster only after committed REST and MCP changes", async () => {
+  const changes = new ChangeStream();
+  const notify = spyOn(changes, "notify");
+  const origin = "https://organizer.example.test";
+  const redirect = "https://claude.ai/api/mcp/auth_callback";
+  let email = "delta@example.test";
+  let clientId: string;
+  const verify = async (authorization?: string) => {
+    if (!authorization) throw new HttpError(401, "Missing credentials");
+    if (authorization === "observer") return { uid: "observer", email: "observer@example.test" };
+    if (authorization === "Bearer expired") {
+      // Simulate the pending grant expiring while Firebase verifies the token.
+      await db.deleteFrom("mcp_grants").where("client_id", "=", clientId).where("uid", "is", null).execute();
+    }
+    return { uid: authorization === "rest" ? "delta" : "echo", email };
+  };
+  const service = api(db, verify, changes);
+  const config = oauthConfig({ origin, FIREBASE_PROJECT_ID: "demo", WORGANIZER_FIREBASE_API_KEY: "test" })!;
+  registerMcp(service, db, verify, config, changes.notify);
+  const snapshot = (authorization: string) => service.inject({ url: "/v1/sync", headers: { authorization } });
+  const approve = async (idToken = "mcp") => {
+    const page = await service.inject({ url: "/authorize", query: {
+      client_id: clientId, redirect_uri: redirect, response_type: "code",
+      code_challenge_method: "S256", code_challenge: "a".repeat(43),
+    } });
+    const requestId = page.body.match(/"requestId":"([^"]+)"/)![1];
+    return service.inject({ method: "POST", url: "/authorize", headers: { origin }, payload: { requestId, idToken } });
+  };
+  await service.listen({ host: "127.0.0.1", port: 0 });
+  await snapshot("observer");
+  const { socket } = await subscribe(service, "observer");
+  notify.mockClear();
+  try {
+    const registration = await service.inject({ method: "POST", url: "/register", payload: {
+      redirect_uris: [redirect], token_endpoint_auth_method: "none",
+    } });
+    clientId = registration.json().client_id;
+    for (const [uid, write] of [["delta", () => snapshot("rest")], ["echo", () => approve()]] as const) {
+      for (email of [uid + "@example.test", uid + "-new@example.test"]) {
+        const event = once(socket, "message");
+        expect((await write()).statusCode).toBe(200);
+        expect(JSON.parse((await event)[0].data)).toEqual({ type: "organizer-changed" });
+        expect((await snapshot("observer")).json().users).toContainEqual({ uid, email, assignmentColor: null });
+        expect((await write()).statusCode).toBe(200);
+        expect(notify).toHaveBeenCalledTimes(1);
+        notify.mockClear();
+      }
+    }
+    email = "rejected@example.test";
+    await db.schema.alterTable("users").addCheckConstraint("reject_email", sql`email <> 'rejected@example.test'`).execute();
+    expect((await snapshot("rest")).statusCode).toBe(500);
+    await db.schema.alterTable("users").dropConstraint("reject_email").execute();
+    expect((await approve("expired")).statusCode).toBe(400);
+    expect(notify).not.toHaveBeenCalled();
+    const { users } = (await snapshot("observer")).json();
+    for (const uid of ["delta", "echo"]) {
+      expect(users).toContainEqual({ uid, email: uid + "-new@example.test", assignmentColor: null });
+    }
+  } finally {
+    socket.close();
+    service.server.closeAllConnections();
+    await service.close();
   }
 });
 

@@ -21,9 +21,10 @@ export type Routes = FastifyPluginAsyncZod<{ db: Db; notify?: NotifyChange }>;
 export type Authenticate = (authorization?: string) => Promise<User>;
 
 export async function ensureUser(db: Db, user: User) {
-  await db.insertInto("users").values(user)
+  const changed = await db.insertInto("users").values(user)
     .onConflict(c => c.column("uid").doUpdateSet({ email: user.email }).where("users.email", "!=", user.email))
-    .execute();
+    .returning("uid").executeTakeFirst();
+  return Boolean(changed);
 }
 
 export async function sync(db: Db, uid: string, notify?: NotifyChange) {
@@ -67,7 +68,9 @@ export function api(db: Db, authenticate: Authenticate, changes = new ChangeStre
     family.get("/changes", { websocket: true }, (socket, { user }) => {
       void changes.subscribe(socket, db, user.uid);
     });
-    family.addHook("preHandler", async request => ensureUser(db, request.user));
+    family.addHook("preHandler", async request => {
+      if (await ensureUser(db, request.user)) notify();
+    });
     family.withTypeProvider<ZodTypeProvider>().put("/assignment-color", {
       schema: { body: z.object({
         color: assignmentColor,
